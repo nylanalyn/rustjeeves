@@ -39,6 +39,14 @@ Implemented now (via the `irc` crate): connection + optional TLS, `CAP LS/REQ/EN
 **SASL PLAIN**, `account-tag` negotiation, and surfacing of message tags on events.
 NickServ-message authentication is available as a fallback when SASL is not configured.
 
+Each IRC profile can independently enable a raw TCP proxy (e.g. HAProxy TCP passthrough),
+with a separate proxy host and port. Existing profiles default to direct connections. Keep
+host/port set to the real IRC endpoint: proxied TLS uses that hostname for SNI and certificate
+validation, while the TCP connection goes to the proxy. HAProxy chooses the upstream endpoint;
+this option does not send SOCKS, HTTP CONNECT, or PROXY protocol headers. Proxy connection and
+TLS setup each have a ten-second timeout; proxy failures never fall back to a direct connection.
+Fluxer profiles ignore these IRC-only settings.
+
 Deferred IRCv3 work: `batch`, `labeled-response`, `away-notify`, `chghost`, `server-time`
 semantics, multi-prefix handling, and `echo-message`.
 
@@ -61,8 +69,9 @@ Built with **ratatui** + **crossterm**.
 - **Servers screen** — list of network profiles; add / edit / delete / enable-disable.
 - **Edit server** — per-profile fields: label, enabled, host/port, TLS + "accept invalid TLS cert"
   (testing only; off by default), nick/user/realname, SASL account/password, NickServ password,
-  channels, and user modes (e.g. `+B` bot flag, applied to ourselves on connect). Saved directly
-  to SQLite; `Ctrl-R` applies (reconnects all enabled networks).
+  per-network IRC TCP proxy enable/host/port, channels, and user modes (e.g. `+B` bot flag,
+  applied to ourselves on connect). Saved directly to SQLite; `Ctrl-R` applies (reconnects
+  all enabled networks).
 - **Admins screen** (per selected server) — list/add/edit/delete admin entries `(nick, role,
   optional account)`; shows the bound hostmask/account.
 - **Logs screen** — scrollable log view, **filterable by category**: `ERROR`, `DEBUG`, `MESSAGE`,

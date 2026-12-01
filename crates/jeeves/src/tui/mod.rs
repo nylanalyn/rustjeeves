@@ -334,18 +334,21 @@ const S_HOST: usize = 3;
 const S_PORT: usize = 4;
 const S_TLS: usize = 5;
 const S_ACCEPT: usize = 6;
-const S_NICK: usize = 7;
-const S_USER: usize = 8;
-const S_REAL: usize = 9;
-const S_SASL_ACCT: usize = 10;
-const S_SASL_PASS: usize = 11;
-const S_NICKPASS: usize = 12;
-const S_CHANNELS: usize = 13;
-const S_UMODES: usize = 14;
-const S_FX_TOKEN: usize = 15;
-const S_FX_API: usize = 16;
-const S_FX_GATEWAY: usize = 17;
-const S_FX_GUILD: usize = 18;
+const S_PROXY_ENABLED: usize = 7;
+const S_PROXY_HOST: usize = 8;
+const S_PROXY_PORT: usize = 9;
+const S_NICK: usize = 10;
+const S_USER: usize = 11;
+const S_REAL: usize = 12;
+const S_SASL_ACCT: usize = 13;
+const S_SASL_PASS: usize = 14;
+const S_NICKPASS: usize = 15;
+const S_CHANNELS: usize = 16;
+const S_UMODES: usize = 17;
+const S_FX_TOKEN: usize = 18;
+const S_FX_API: usize = 19;
+const S_FX_GATEWAY: usize = 20;
+const S_FX_GUILD: usize = 21;
 
 // Admin-edit field indices.
 const A_NICK: usize = 0;
@@ -605,6 +608,9 @@ impl App {
             Field::text("Port", cfg.port.to_string()),
             Field::boolean("Use TLS", cfg.tls),
             Field::boolean("Accept invalid TLS cert", cfg.accept_invalid_certs),
+            Field::boolean("IRC TCP proxy enabled", cfg.proxy_enabled),
+            Field::text("IRC TCP proxy host", cfg.proxy_host),
+            Field::text("IRC TCP proxy port", cfg.proxy_port.to_string()),
             Field::text("Nick", cfg.nick),
             Field::text("Username", cfg.username),
             Field::text("Realname", cfg.realname),
@@ -678,6 +684,18 @@ impl App {
             gateway: get(S_FX_GATEWAY),
             guild_id: get(S_FX_GUILD),
         };
+        let proxy_port = match get(S_PROXY_PORT).parse::<u16>() {
+            Ok(port) if port != 0 => port,
+            _ if kind != crate::config::ConnectionKind::Irc
+                || !self.fields[S_PROXY_ENABLED].is_on() =>
+            {
+                6697
+            }
+            _ => {
+                self.status = "TCP proxy port must be from 1 to 65535".into();
+                return;
+            }
+        };
         let cfg = ServerConfig {
             id: self.edit_server_id,
             label: get(S_LABEL),
@@ -691,6 +709,9 @@ impl App {
             host: get(S_HOST),
             port: get(S_PORT).parse().unwrap_or(6697),
             tls: self.fields[S_TLS].is_on(),
+            proxy_enabled: self.fields[S_PROXY_ENABLED].is_on(),
+            proxy_host: get(S_PROXY_HOST),
+            proxy_port,
             accept_invalid_certs: self.fields[S_ACCEPT].is_on(),
             nick: get(S_NICK),
             username: get(S_USER),

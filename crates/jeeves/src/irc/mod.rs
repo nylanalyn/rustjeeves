@@ -5,7 +5,7 @@ use crate::action::{ChannelMode as OperatorChannelMode, TransportAction};
 use crate::casemapping::{CaseMapping, CaseMappingRegistry};
 use crate::config::ServerConfig;
 use crate::log_bus::LogBus;
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use base64::Engine;
 use futures_util::StreamExt;
 use irc::client::prelude::{
@@ -15,6 +15,8 @@ use irc::proto::CapSubCommand;
 use jeeves_abi::{Event, EventEnvelope, MessagePayload};
 use std::collections::VecDeque;
 use tokio::sync::mpsc;
+
+mod proxy;
 
 // Outbound rate-limit: burst of 4 messages, then 1 per 500 ms.
 const RATE_BURST: f64 = 4.0;
@@ -58,7 +60,7 @@ pub async fn run(
     // Channel membership is rebuilt from the NAMES replies of this connection.
     crate::members::forget_network(&cfg.label);
 
-    let irc_config = build_config(&cfg);
+    let mut irc_config = build_config(&cfg);
     log.info(
         "irc",
         format!(
@@ -67,6 +69,20 @@ pub async fn run(
         ),
     );
 
+    // The IRC crate cannot separate the TCP destination from its TLS server name.
+    // A connection-scoped loopback bridge terminates TLS using the real IRC hostname.
+    let _proxy = if cfg.proxy_enabled {
+        log.info(
+            "irc",
+            format!(
+                "[{}] via TCP proxy {}:{}",
+                cfg.label, cfg.proxy_host, cfg.proxy_port
+            ),
+        );
+        Some(proxy::connect(&cfg, &mut irc_config, log.clone()).await?)
+    } else {
+        None
+    };
     let mut client = Client::from_config(irc_config).await?;
     let mut stream = client.stream()?;
     let sender = client.sender();
@@ -905,7 +921,7 @@ mod tests {
     use crate::action::TransportAction;
     use crate::log_bus::LogBus;
 
-    fn dummy_log() -> LogBus {
+    pub(super) fn dummy_log() -> LogBus {
         LogBus::new(16)
     }
 
@@ -1113,6 +1129,9 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             tls: false,
+            proxy_enabled: false,
+            proxy_host: String::new(),
+            proxy_port: 6697,
             nick: "jeeves".into(),
             username: "jeeves".into(),
             realname: "rustjeeves".into(),

@@ -2637,6 +2637,18 @@ fn migrate(conn: &Connection) -> Result<()> {
         "kind",
         "ALTER TABLE servers ADD COLUMN kind TEXT NOT NULL DEFAULT 'irc'",
     )?;
+    for (column, definition) in [
+        ("proxy_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("proxy_host", "TEXT NOT NULL DEFAULT ''"),
+        ("proxy_port", "INTEGER NOT NULL DEFAULT 6697"),
+    ] {
+        add_column_if_missing(
+            conn,
+            "servers",
+            column,
+            &format!("ALTER TABLE servers ADD COLUMN {column} {definition}"),
+        )?;
+    }
     add_column_if_missing(
         conn,
         "profiles",
@@ -2776,7 +2788,7 @@ fn add_column_if_missing(
 fn load_servers(conn: &Connection) -> Result<Vec<ServerConfig>> {
     let mut servers = {
         let mut stmt = conn.prepare(
-            "SELECT id, label, enabled, kind, host, port, tls, nick, username, realname, accept_invalid_certs, umodes
+            "SELECT id, label, enabled, kind, host, port, tls, nick, username, realname, accept_invalid_certs, umodes, proxy_enabled, proxy_host, proxy_port
              FROM servers ORDER BY id",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -2793,6 +2805,9 @@ fn load_servers(conn: &Connection) -> Result<Vec<ServerConfig>> {
                 realname: row.get(9)?,
                 accept_invalid_certs: row.get::<_, i64>(10)? != 0,
                 umodes: row.get::<_, Option<String>>(11)?.filter(|s| !s.is_empty()),
+                proxy_enabled: row.get::<_, i64>(12)? != 0,
+                proxy_host: row.get(13)?,
+                proxy_port: row.get(14)?,
                 sasl_account: None,
                 sasl_password: None,
                 nick_password: None,
@@ -2870,6 +2885,17 @@ fn load_sasl_and_channels(conn: &Connection, cfg: &mut ServerConfig) -> Result<(
 }
 
 fn upsert_server(conn: &mut Connection, cfg: &ServerConfig) -> Result<i64> {
+    if cfg.kind == crate::config::ConnectionKind::Irc && cfg.proxy_enabled {
+        anyhow::ensure!(
+            !cfg.proxy_host.trim().is_empty()
+                && !cfg
+                    .proxy_host
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+                && cfg.proxy_port != 0,
+            "TCP proxy requires a host and a port from 1 to 65535"
+        );
+    }
     let tx = conn.transaction()?;
     let label = if cfg.label.trim().is_empty() {
         if cfg.host.is_empty() {
@@ -2918,6 +2944,11 @@ fn upsert_server(conn: &mut Connection, cfg: &ServerConfig) -> Result<i64> {
         }
         cfg.id
     };
+
+    tx.execute(
+        "UPDATE servers SET proxy_enabled=?2, proxy_host=?3, proxy_port=?4 WHERE id=?1",
+        rusqlite::params![id, cfg.proxy_enabled, cfg.proxy_host, cfg.proxy_port],
+    )?;
 
     tx.execute(
         "INSERT INTO sasl (server_id, mechanism, account, password, nick_password)
@@ -4608,6 +4639,43 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn tcp_proxy_settings_are_per_network_and_survive_updates() {
+        let mut conn = setup();
+        // Existing profiles migrate to direct connections; migration is repeatable.
+        migrate(&conn).unwrap();
+        let direct = load_servers(&conn).unwrap().remove(0);
+        assert!(!direct.proxy_enabled);
+        assert!(direct.proxy_host.is_empty());
+        assert_eq!(direct.proxy_port, 6697);
+
+        let mut proxied = ServerConfig::placeholder();
+        proxied.label = "proxied".into();
+        proxied.host = "irc.example.net".into();
+        proxied.proxy_enabled = true;
+        proxied.proxy_host = "100.64.0.1".into();
+        proxied.proxy_port = 16697;
+        proxied.id = upsert_server(&mut conn, &proxied).unwrap();
+        let servers = load_servers(&conn).unwrap();
+        assert!(!servers[0].proxy_enabled);
+        assert!(servers[1].proxy_enabled);
+        assert_eq!(servers[1].host, "irc.example.net");
+        assert_eq!(servers[1].proxy_host, "100.64.0.1");
+        assert_eq!(servers[1].proxy_port, 16697);
+
+        proxied.proxy_enabled = false;
+        upsert_server(&mut conn, &proxied).unwrap();
+        let saved = load_servers(&conn).unwrap().remove(1);
+        assert!(!saved.proxy_enabled);
+        assert_eq!(saved.proxy_host, "100.64.0.1");
+        proxied.proxy_enabled = true;
+        proxied.proxy_host.clear();
+        assert!(upsert_server(&mut conn, &proxied).is_err());
+        proxied.proxy_host = "100.64.0.1".into();
+        proxied.proxy_port = 0;
+        assert!(upsert_server(&mut conn, &proxied).is_err());
     }
 
     fn achievement_manifest() -> AchievementManifest {

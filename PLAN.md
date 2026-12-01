@@ -28,6 +28,17 @@ for conventions.
       `!ping`/`!help`); calls privileged host fns; logs under `COMMAND`. *Verified by integration
       test and a live headless run (auto-load + COMMAND log).*
 
+## Per-network IRC TCP proxy
+
+- [x] Independent enable/host/port controls in the server editor and SQLite migrations;
+      existing profiles connect directly. Disabled profiles retain their proxy settings.
+- [x] Raw TCP forwarding compatible with HAProxy passthrough; TLS authenticates the real
+      IRC hostname, bounded connection setup, connection-scoped cleanup, no direct fallback.
+- [x] Verified persistence/isolation, bidirectional relay and cleanup, real-host TLS SNI,
+      and failure without downgrade. Workspace build, formatting, Clippy with warnings
+      denied, and tests pass (271 passed, 4 ignored across the workspace). Socket tests
+      require running outside the sandbox. Live VPS connection has not been tested.
+
 ## Daily brass participation allowance
 
 - [x] Quiet 50-brass allowance after UTC midnight for actual play in `#games`, once per
