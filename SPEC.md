@@ -220,6 +220,8 @@ Obvious command/how-to questions include a bounded, host-generated snapshot of t
 registry as trusted reference context, including effective aliases. The model is told not to invent
 syntax and to direct users to `!help` when the registry metadata is insufficient.
 Requests and responses are bounded and sanitized, and only one provider call runs at a time. An
+OpenAI-compatible proxy configured with provider `compatible` receives `reasoning_effort: "none"`
+so reasoning does not consume the small IRC answer token budget. An
 optional, default-off `web_search_enabled` setting lets time-sensitive questions (for example,
 scores, current weather, news, and prices) make one Tavily-backed `web_search` request before the
 AI call. Search snippets are bounded, labelled as untrusted reference material, and the reply

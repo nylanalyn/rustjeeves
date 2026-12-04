@@ -549,6 +549,7 @@ Future module designs and implementation order are tracked in `MODULES_TODO.md`.
 
 - [x] **Narrow host provider.** `ai_chat` owns OpenAI-compatible HTTP, credentials, endpoint/model
       selection, bounded `SOUL.md` loading, request/response limits, timeout, and concurrency guard.
+      The `compatible` provider requests `reasoning_effort: "none"` to preserve the IRC answer budget.
 - [x] **Addressed WASM module.** Private messages and opt-in channel aliases invoke bounded chat;
       explicit punctuation prevents ambient mentions from triggering it. Stable UUID cooldowns,
       lifecycle hooks, theming, self-loop suppression, and scoped settings are included. Enabled

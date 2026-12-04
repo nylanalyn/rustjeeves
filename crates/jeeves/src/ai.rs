@@ -160,6 +160,10 @@ fn request_body(
         "max_tokens"
     };
     body[token_field] = json!(request.max_tokens);
+    if config.provider == "compatible" {
+        // Reasoning can consume the entire small IRC output budget before any answer text.
+        body["reasoning_effort"] = json!("none");
+    }
     body
 }
 
@@ -398,10 +402,16 @@ mod tests {
         let ollama = request_body(&request, &config, "system", None, None);
         assert_eq!(ollama["max_tokens"], 123);
         assert!(ollama.get("max_completion_tokens").is_none());
+        assert!(ollama.get("reasoning_effort").is_none());
         config.provider = "openai".into();
         let openai = request_body(&request, &config, "system", None, None);
         assert_eq!(openai["max_completion_tokens"], 123);
         assert!(openai.get("max_tokens").is_none());
+        assert!(openai.get("reasoning_effort").is_none());
+        config.provider = "compatible".into();
+        let compatible = request_body(&request, &config, "system", None, None);
+        assert_eq!(compatible["max_tokens"], 123);
+        assert_eq!(compatible["reasoning_effort"], "none");
     }
 
     #[test]
@@ -504,6 +514,7 @@ mod tests {
             let body: Value = serde_json::from_str(&body).unwrap();
             assert_eq!(body["model"], DEFAULT_MODEL);
             assert_eq!(body["max_tokens"], 64);
+            assert_eq!(body["reasoning_effort"], "none");
             request
                 .respond(tiny_http::Response::from_string(
                     r#"{"choices":[{"message":{"content":"mocked reply"}}]}"#,
@@ -520,7 +531,7 @@ mod tests {
                 tools: Vec::new(),
             },
             &AiConfig {
-                provider: "ollama".into(),
+                provider: "compatible".into(),
                 endpoint,
                 model: DEFAULT_MODEL.into(),
                 soul_path: String::new(),
