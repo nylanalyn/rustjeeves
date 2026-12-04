@@ -450,10 +450,91 @@ tests stub host functions (gacha, wordle) keep their own host-calling helpers an
 pure ones.
 
 Every loaded module receives a standard boolean `enabled` setting at global, network, and channel
-scope unless it advertises its own boolean definition. The host checks this before dispatch, so an
-override disables the module without reload. Spontaneous modules should advertise a default of
+scope unless it advertises its own boolean definition. This gates ambient traffic; targeted
+commands and persisted timers ordinarily remain available. Career modules additionally respect
+this setting for direct gameplay. For a complete operational pause use the admin control below.
+Spontaneous modules should advertise a default of
 `false`. Overrides are retained in SQLite while a module is absent. Ordinary settings cannot hold
 secrets; credentials remain in the masked integrations system.
+
+### Complete operator module pause
+
+The authenticated admin router accepts `module <name> status`, `module <name> disable`, and
+`module <name> enable`. In the Fluxer admin channel prefix these with the configured bot trigger,
+for example `rustjeeves module youtube disable`. No relay change is required. This control is
+global across all networks; it is independent of the ambient `enabled` settings above.
+
+Operator flags default to enabled and persist in SQLite host configuration under
+`module.operator.<name>`. A disabled module remains loaded for discovery and lifecycle handling,
+but does not run message/event hooks, captured commands, scheduled deliveries, module-admin
+commands, or achievement backfill. Startup `init` is skipped while paused and runs on the first
+allowed operation after enabling. Host-owned privacy export, deletion, and repair remain available.
+Configuration and personal KV are retained. Corrupt flags or storage failures fail closed.
+
+The control waits for an in-flight operation of that module before acknowledging a change;
+queued operations recheck the flag at execution. Locks are per module so command delegation to
+another module can still complete. Rejected scheduled work remains pending under normal scheduler
+retry behavior, so time continues and overdue jobs may run after enabling. Pausing is not time
+suspension. Already-enqueued transport output is not recalled.
+
+The module must be loaded or have a saved operator flag to be controlled. A saved flag survives
+module removal/reinstallation and can be changed while the file is absent. Enabling permits
+ordinary dispatch; it does not override career selection, ambient/channel settings, permissions,
+or local rules. The HTTP router remains available even when the WASM admin module is disabled.
+No live module is paused or resumed automatically by deploying these controls.
+
+### Active career game and Exposure
+
+The authenticated localhost admin API accepts `career <server> status`,
+`career <server> fishing`, and `career <server> exposure` through `/v1/command`.
+The server can be omitted when only one network is connected. Fishing is the default.
+Selection is persisted in SQLite under the host configuration key `career.active.<server>` and is
+independent of either game's data. Both WASM files may remain installed. Selecting a missing
+module fails without changing the selection; a missing selected module blocks that career
+until it is loaded or another career is explicitly selected. Corrupt selection fails closed.
+
+Career selection gates messages, captured commands, scheduled deliveries, module-admin calls,
+and startup achievement backfill. A shared gate waits for a running career operation before
+persisting a switch; queued operations check the current selection when they execute. Scoped
+`enabled=false` settings additionally block career gameplay, including direct commands.
+Lifecycle export and deletion remain available while a career is inactive. Fishing source
+and records are not converted or reset. Time continues normally while a career is inactive.
+Fishing commands, including effective operator aliases, receive themed retirement guidance
+while Exposure is selected. Removed aliases do not receive that response.
+
+`modules-src/exposure` implements a channel-only photography game. `!hide` gives each new
+career an immediate $75 orientation photograph and starts its first assignment. Ordinary
+assignments default to 24 hours and never expire; `!snap` resolves and sells a ready photograph.
+There are no spontaneous ready messages or scheduled notifications. `!exposure stats`,
+`camera`, `shop`, `buy`, `album [page]`, `top`, and `help` expose progress and upgrades.
+The assignment duration and successful-write cooldown are scoped module settings.
+
+Tabloid dollars belong only to Exposure. Lifetime earnings are separate from spendable cash.
+Camera purchases are sequential, permanent, and apply to the next assignment. After the seventh
+camera, the next purchase starts the next cycle with a stronger Cracked Phone. Value multipliers
+rise with every tier; rarity improvements cap after the first ladder. Integer arithmetic is
+checked, with a representational guard at 10,000 camera cycles. There are no seasonal resets,
+HEAT, injuries, repairs, consumables, or brass payouts. Event-dependent Exposure achievements
+are optional for global completion and have an upgrade prestige track.
+
+The version-one local catalog has 240 curated subject/activity combinations, six handcrafted
+rare encounters, four photographer failures, and the orientation photo; 40 hiding descriptions
+and 16 fictional publications supply flavor. All encounters are explicitly fictional,
+nonsexual vignettes with compatible tabloid headlines. Baseline outcome probabilities are
+5% failed, 45% common, 30% uncommon, 14% rare, 5% epic, 0.9% legendary, and 0.1% mythical.
+First-camera sales range from $0 for failures to $100,000 for mythical results; equipment scales
+these amounts. The free camera can obtain mythical photographs; all cameras can fail.
+
+Each profile/network career is a single versioned KV record containing its assignment,
+equipment, balances, bounded discoveries, and an achievement outbox. Domain changes commit
+before awards; pending awards retry with a stable deduplication ID. Pure lifecycle hooks handle
+export/deletion, and historical backfill uses absolute totals excluding pending award amounts.
+The Fluxer relay in `~/code/discord-admin-relay` (`fluxer-port`) already forwards arbitrary
+admin commands. In its authorized admin channel use `<bot> career <server> status|fishing|exposure`,
+where `<bot>` is the configured relay trigger. No relay-side command registration is needed.
+This integration has been checked in source; live deployment/reversal rehearsal is pending.
+Exposure and the other modules have been built into the local ignored `modules/` directory
+for pre-commit validation. No running bot or server deployment is changed or activated. See [EXPOSURE_PLAN.md](EXPOSURE_PLAN.md) for the design and rollout.
 
 ### Commands and aliases
 

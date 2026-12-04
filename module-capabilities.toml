@@ -202,3 +202,6 @@ capabilities = [
 capabilities = [
   "setting_get", "now", "kv_get", "kv_set", "random_bytes", "award_stats", "achievements_get",
 ]
+
+[exposure]
+capabilities = ["send_message", "theme", "kv_get", "kv_set", "kv_list", "now", "setting_get", "random_bytes", "award_stats"]

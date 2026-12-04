@@ -251,11 +251,13 @@ fn handle(mut req: Request, token: &str, state: &AdminState, log: &LogBus) {
 pub fn dispatch(state: &AdminState, command: &str, args: &str) -> Vec<String> {
     match command.to_lowercase().as_str() {
         "help" => vec![
-            "commands: status, modules, reload, refresh, shutdown, ignore, unignore, wordle,"
+            "commands: status, modules, reload, refresh, shutdown, ignore, unignore, wordle, career, module,"
                 .into(),
             "say <server> <target> <message>, join <server> <#chan>, part <server> <#chan>".into(),
             "ignore <server> <nick>, unignore <server> <nick>".into(),
             "wordle <server> <nick> new | wordle <server> <nick> chances <1-10>".into(),
+            "career <server> status | fishing | exposure".into(),
+            "module <name> status | enable | disable (all networks)".into(),
             "(<server> may be omitted when only one network is connected)".into(),
         ],
         "status" => {
@@ -288,6 +290,8 @@ pub fn dispatch(state: &AdminState, command: &str, args: &str) -> Vec<String> {
         "join" => cmd_chan(state, args, true),
         "part" => cmd_chan(state, args, false),
         "wordle" => cmd_wordle(state, args),
+        "career" => cmd_career(state, args),
+        "module" => cmd_module(state, args),
         other => vec![format!("unknown command '{other}'. try 'help'.")],
     }
 }
@@ -334,6 +338,42 @@ fn cmd_ignore(state: &AdminState, args: &str, ignored: bool) -> Vec<String> {
             "{} command failed: {error}",
             if ignored { "ignore" } else { "unignore" }
         )],
+    }
+}
+
+fn cmd_module(state: &AdminState, args: &str) -> Vec<String> {
+    let words: Vec<_> = args.split_whitespace().collect();
+    let (module, selected) = match words.as_slice() {
+        [module, "status"] => (*module, None),
+        [module, "enable"] => (*module, Some(true)),
+        [module, "disable"] => (*module, Some(false)),
+        _ => return vec!["usage: module <name> status | enable | disable (all networks)".into()],
+    };
+    let Some(admin) = &state.module_admin else {
+        return vec!["module admin bridge is unavailable".into()];
+    };
+    match admin.module_switch_blocking(module, selected) {
+        Ok(message) => vec![message],
+        Err(error) => vec![format!("module control failed: {error}")],
+    }
+}
+
+fn cmd_career(state: &AdminState, args: &str) -> Vec<String> {
+    let Some((server, args)) = resolve_server(&network_list(state), args) else {
+        return vec!["usage: career <server> status | fishing | exposure".into()];
+    };
+    let selected = match args.trim() {
+        "" | "status" => None,
+        "fishing" => Some("fishing".to_string()),
+        "exposure" => Some("exposure".to_string()),
+        _ => return vec!["usage: career <server> status | fishing | exposure".into()],
+    };
+    let Some(admin) = &state.module_admin else {
+        return vec!["module admin bridge is unavailable".into()];
+    };
+    match admin.career_blocking(&server, selected) {
+        Ok(message) => vec![message],
+        Err(error) => vec![format!("career command failed: {error}")],
     }
 }
 
@@ -578,6 +618,27 @@ mod tests {
             events: Arc::new(Mutex::new(EventLog::default())),
         };
         (state, receivers, ctl_rx)
+    }
+
+    #[test]
+    fn module_control_requires_explicit_action_and_no_network_argument() {
+        let (state, _rx, _ctl) = state_with(&[]);
+        assert!(dispatch(&state, "module", "dice toggle")[0].contains("usage"));
+        assert!(dispatch(&state, "module", "dice disable extra")[0].contains("usage"));
+        assert!(dispatch(&state, "module", "dice disable")[0].contains("unavailable"));
+        assert!(dispatch(&state, "module", "dice status")[0].contains("unavailable"));
+        assert!(dispatch(&state, "module", "dice enable")[0].contains("unavailable"));
+    }
+
+    #[test]
+    fn career_admin_requires_valid_scope_and_explicit_selection() {
+        let (state, _rx, _ctl) = state_with(&["libera", "ergo"]);
+        assert!(dispatch(&state, "career", "exposure")[0].contains("usage"));
+        assert!(dispatch(&state, "career", "libera toggle")[0].contains("usage"));
+        assert!(dispatch(&state, "career", "libera exposure")[0].contains("unavailable"));
+        let (state, _rx, _ctl) = state_with(&["libera"]);
+        assert!(dispatch(&state, "career", "status")[0].contains("unavailable"));
+        assert!(dispatch(&state, "help", "")[0].contains("career"));
     }
 
     #[test]

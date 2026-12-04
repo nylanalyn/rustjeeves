@@ -7,7 +7,9 @@
 //! by a small async forwarder task. Host functions invoked during a plugin call run on that same
 //! thread and reach the rest of the system over channels (and the DB actor's blocking API).
 
+mod career;
 mod host_fns;
+mod operator_control;
 
 use crate::action::{Control, TransportAction};
 use crate::commands::{
@@ -137,6 +139,16 @@ enum ModMsg {
         request: ModuleAdminCommandRequest,
         reply: std::sync::mpsc::SyncSender<Result<ModuleAdminCommandResponse>>,
     },
+    ModuleSwitch {
+        module: String,
+        selected: Option<bool>,
+        reply: std::sync::mpsc::SyncSender<Result<String>>,
+    },
+    Career {
+        server: String,
+        selected: Option<String>,
+        reply: std::sync::mpsc::SyncSender<Result<String>>,
+    },
     Shutdown,
 }
 
@@ -204,6 +216,36 @@ pub struct ModuleAdminHandle {
 }
 
 impl ModuleAdminHandle {
+    pub fn module_switch_blocking(&self, module: &str, selected: Option<bool>) -> Result<String> {
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        self.tx
+            .send(ModMsg::ModuleSwitch {
+                module: module.into(),
+                selected,
+                reply,
+            })
+            .map_err(|_| anyhow::anyhow!("module host stopped"))?;
+        rx.recv_timeout(std::time::Duration::from_secs(25))
+            .map_err(|error| {
+                anyhow::anyhow!("module switch timed out: {error}; check status before retrying")
+            })?
+    }
+
+    pub fn career_blocking(&self, server: &str, selected: Option<String>) -> Result<String> {
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        self.tx
+            .send(ModMsg::Career {
+                server: server.into(),
+                selected,
+                reply,
+            })
+            .map_err(|_| anyhow::anyhow!("module host stopped"))?;
+        rx.recv_timeout(std::time::Duration::from_secs(25))
+            .map_err(|error| {
+                anyhow::anyhow!("career command timed out: {error}; check status before retrying")
+            })?
+    }
+
     pub fn command_blocking(
         &self,
         module: &str,
@@ -512,6 +554,27 @@ fn module_thread(dir: PathBuf, base: ModuleBase, rx: std::sync::mpsc::Receiver<M
                 }
             }
             ModMsg::Scheduled(delivery) => dispatch_scheduled(&workers, &base, *delivery),
+            ModMsg::ModuleSwitch {
+                module,
+                selected,
+                reply,
+            } => {
+                let _ = reply.send(operator_control::command(
+                    &base, &workers, &module, selected,
+                ));
+            }
+            ModMsg::Career {
+                server,
+                selected,
+                reply,
+            } => {
+                let _ = reply.send(career::select(
+                    &base,
+                    &workers,
+                    &server,
+                    selected.as_deref(),
+                ));
+            }
             ModMsg::Reload => {
                 base.log.info("modules", "reloading modules");
                 let next = load_all(&dir, &base);
@@ -1274,6 +1337,26 @@ fn load_capabilities(path: &Path, module: &str, log: &LogBus) -> HashSet<String>
         .collect()
 }
 
+fn initialize_worker(
+    plugin: &mut extism::Plugin,
+    base: &ModuleBase,
+    name: &str,
+    initialized: &mut bool,
+) -> bool {
+    if *initialized {
+        return true;
+    }
+    if plugin.function_exists("init") {
+        if let Err(error) = plugin.call::<&str, &str>("init", "") {
+            base.log
+                .error("modules", format!("{name}: init failed: {error}"));
+            return false;
+        }
+    }
+    *initialized = true;
+    true
+}
+
 fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<WorkerMsg>(64);
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
@@ -1293,10 +1376,12 @@ fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker>
                     return;
                 }
             };
-            if plugin.function_exists("init") {
-                if let Err(e) = plugin.call::<&str, &str>("init", "") {
-                    base.log
-                        .error("modules", format!("{worker_name}: init failed: {e}"));
+            let mut initialized = false;
+            {
+                let gate = operator_control::gate(&worker_name);
+                let _guard = gate.read().unwrap();
+                if operator_control::enabled(&base.db, &worker_name) {
+                    let _ = initialize_worker(&mut plugin, &base, &worker_name, &mut initialized);
                 }
             }
             let commands = match read_command_manifest(&mut plugin) {
@@ -1356,6 +1441,32 @@ fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker>
             base.log
                 .info("modules", format!("loaded module '{worker_name}'"));
             while let Ok(msg) = rx.recv() {
+                let gameplay = matches!(
+                    &msg,
+                    WorkerMsg::Event(_)
+                        | WorkerMsg::Capture { .. }
+                        | WorkerMsg::Scheduled { .. }
+                        | WorkerMsg::AdminCommand { .. }
+                );
+                let gate = operator_control::gate(&worker_name);
+                let _guard = gameplay.then(|| gate.read().unwrap());
+                if gameplay
+                    && (!operator_control::enabled(&base.db, &worker_name)
+                        || !initialize_worker(&mut plugin, &base, &worker_name, &mut initialized))
+                {
+                    match msg {
+                        WorkerMsg::Capture { reply, .. } => {
+                            let _ = reply.send(Vec::new());
+                        }
+                        WorkerMsg::Scheduled { completion, .. } => completion.finish(false),
+                        WorkerMsg::AdminCommand { reply, .. } => {
+                            let _ = reply
+                                .send(Err("module is disabled or initialization failed".into()));
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 match msg {
                     WorkerMsg::Event(env) => {
                         dispatch_one(&mut plugin, &base, &worker_name, &env);
@@ -1386,7 +1497,15 @@ fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker>
                         let _ = reply.send(result);
                     }
                     WorkerMsg::AdminCommand { request, reply } => {
-                        let result = call_admin_command(&mut plugin, &request);
+                        let _guard =
+                            career::is_career(&worker_name).then(|| career::GATE.lock().unwrap());
+                        let result =
+                            if career::gameplay_enabled(&base, &worker_name, &request.server, None)
+                            {
+                                call_admin_command(&mut plugin, &request)
+                            } else {
+                                Err("career module is inactive".into())
+                            };
                         let _ = reply.send(result);
                     }
                     WorkerMsg::Shutdown => break,
@@ -1486,6 +1605,11 @@ fn run_achievement_backfills(
     if !plugin.function_exists("achievement_backfill") {
         return Ok(());
     }
+    let module_gate = operator_control::gate(module);
+    let _module_guard = module_gate.read().unwrap();
+    if !operator_control::enabled(&base.db, module) {
+        return Ok(());
+    }
     let entries = base.db.kv_list_module_blocking(module)?;
     for server in base
         .db
@@ -1493,6 +1617,10 @@ fn run_achievement_backfills(
         .into_iter()
         .filter(|server| server.enabled)
     {
+        let _guard = career::is_career(module).then(|| career::GATE.lock().unwrap());
+        if !career::gameplay_enabled(base, module, &server.label, None) {
+            continue;
+        }
         let previous_version = base
             .db
             .achievement_backfill_version_blocking(&server.label, module)?;
@@ -2444,6 +2572,20 @@ fn dispatch_one(
     name: &str,
     env: &EventEnvelope,
 ) -> bool {
+    // Hold the same gate as mode changes for the complete operation, including captured
+    // commands and scheduled work. A successful switch cannot race an in-flight career write.
+    let _career_guard = career::is_career(name).then(|| career::GATE.lock().unwrap());
+    if !career::allowed(&base.db, name, &env.server) {
+        career::inactive_response(base, name, env);
+        return false;
+    }
+    let channel = match &env.event {
+        Event::Message(msg) if !msg.is_private => Some(msg.target.as_str()),
+        _ => None,
+    };
+    if !career::gameplay_enabled(base, name, &env.server, channel) {
+        return false;
+    }
     let hook = match env.event {
         Event::Message(_) => "on_message",
         _ => "on_event",
@@ -2536,6 +2678,317 @@ mod tests {
         };
         publish_commands(&base, &[]);
         (base, rx)
+    }
+
+    #[test]
+    fn operator_module_switch_is_global_persistent_and_waits_for_work() {
+        let (mut base, _actions) = lifecycle_test_base();
+        let path =
+            std::env::temp_dir().join(format!("jeeves-module-switch-{}.db", uuid::Uuid::new_v4()));
+        base.db = DbHandle::open(path.to_str().unwrap()).unwrap();
+        let worker = Worker {
+            name: "dice".into(),
+            commands: vec![],
+            settings: vec![],
+            achievements: None,
+            lifecycle: false,
+            join_events: false,
+            action_events: false,
+            tx: std::sync::mpsc::sync_channel(1).0,
+        };
+        let workers = vec![worker];
+        assert!(operator_control::enabled(&base.db, "dice"));
+        assert!(operator_control::command(&base, &workers, "missing", Some(false)).is_err());
+        assert!(operator_control::command(&base, &workers, "../dice", Some(false)).is_err());
+        base.db
+            .kv_set_blocking("dice", "important", "preserved")
+            .unwrap();
+        let gate = operator_control::gate("dice");
+        let in_flight = gate.read().unwrap();
+        let (started, start_rx) = std::sync::mpsc::sync_channel(1);
+        let (done, done_rx) = std::sync::mpsc::sync_channel(1);
+        let operator_base = base.clone();
+        let thread = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            done.send(operator_control::command(
+                &operator_base,
+                &workers,
+                "dice",
+                Some(false),
+            ))
+            .unwrap();
+        });
+        start_rx.recv().unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        drop(in_flight);
+        assert!(done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+            .contains("disabled globally"));
+        thread.join().unwrap();
+        assert!(!operator_control::enabled(&base.db, "dice"));
+        let reopened = DbHandle::open(path.to_str().unwrap()).unwrap();
+        assert!(!operator_control::enabled(&reopened, "dice"));
+        assert!(operator_control::enabled(&reopened, "weather"));
+        assert_eq!(
+            base.db
+                .kv_get_blocking("dice", "important")
+                .unwrap()
+                .as_deref(),
+            Some("preserved")
+        );
+        // A saved pause can be reversed even while the module file is absent.
+        assert!(operator_control::command(&base, &[], "dice", Some(true))
+            .unwrap()
+            .contains("enabled globally"));
+        assert!(operator_control::enabled(&base.db, "dice"));
+        base.db
+            .config_set_blocking("module.operator.dice", Some("invalid"))
+            .unwrap();
+        assert!(!operator_control::enabled(&base.db, "dice"));
+    }
+
+    #[test]
+    fn career_switch_preserves_fishing_and_is_network_scoped() {
+        let (base, _actions) = lifecycle_test_base();
+        let worker = |name: &str| Worker {
+            name: name.into(),
+            commands: vec![],
+            settings: vec![],
+            achievements: None,
+            lifecycle: false,
+            join_events: false,
+            action_events: false,
+            tx: std::sync::mpsc::sync_channel(1).0,
+        };
+        let workers = vec![worker("fishing"), worker("exposure")];
+        base.db
+            .kv_set_blocking("fishing", "precious", "unchanged")
+            .unwrap();
+        assert!(career::allowed(&base.db, "fishing", "net"));
+        assert!(!career::allowed(&base.db, "exposure", "net"));
+        assert!(career::select(&base, &workers[..1], "net", Some("exposure")).is_err());
+        assert!(career::allowed(&base.db, "fishing", "net"));
+        career::select(&base, &workers, "net", Some("exposure")).unwrap();
+        career::select(&base, &workers, "net", Some("exposure")).unwrap();
+        assert!(!career::allowed(&base.db, "fishing", "net"));
+        assert!(career::allowed(&base.db, "exposure", "net"));
+        assert!(career::allowed(&base.db, "fishing", "other"));
+        assert!(career::allowed(&base.db, "dice", "net"));
+        assert!(career::select(&base, &workers, "net", Some("bogus")).is_err());
+        career::select(&base, &workers, "net", Some("fishing")).unwrap();
+        assert_eq!(
+            base.db
+                .kv_get_blocking("fishing", "precious")
+                .unwrap()
+                .as_deref(),
+            Some("unchanged")
+        );
+    }
+
+    #[test]
+    fn career_retirement_uses_effective_aliases_and_settings() {
+        let (base, _actions) = lifecycle_test_base();
+        base.commands.lock().unwrap().replace_specs(
+            vec![(
+                "fishing".into(),
+                CommandSpec {
+                    name: "cast".into(),
+                    description: "Cast".into(),
+                    usage: "!cast".into(),
+                    aliases: vec!["angle".into()],
+                    shortcuts: vec![],
+                },
+            )],
+            Default::default(),
+        );
+        base.db
+            .config_set_blocking("career.active.net", Some("exposure"))
+            .unwrap();
+        let capture_response = |text: &str| {
+            CAPTURE.with(|capture| *capture.borrow_mut() = Some(vec![]));
+            career::inactive_response(&base, "fishing", &envelope("net", text, false));
+            CAPTURE.with(|capture| capture.borrow_mut().take().unwrap())
+        };
+        assert!(capture_response("!angle")[0].contains("industry has collapsed"));
+        base.commands
+            .lock()
+            .unwrap()
+            .set_override("fishing", "cast", Some(vec![]));
+        assert!(capture_response("!angle").is_empty());
+        assert!(capture_response("!cast")[0].contains("!hide"));
+        base.db
+            .config_set_blocking("career.active.net", Some("corrupt"))
+            .unwrap();
+        assert!(!career::allowed(&base.db, "fishing", "net"));
+        assert!(!career::allowed(&base.db, "exposure", "net"));
+        assert!(capture_response("!cast").is_empty());
+    }
+
+    #[test]
+    fn exposure_wasm_roundtrip_and_inactive_capture_gate() {
+        let path = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../modules-src/exposure/target/wasm32-unknown-unknown/release/exposure.wasm"
+        ));
+        if !path.exists() {
+            eprintln!("skipping: build Exposure WASM first");
+            return;
+        }
+        let (mut base, _actions) = lifecycle_test_base();
+        base.capabilities_path = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../module-capabilities.toml"
+        ));
+        base.db
+            .profile_ensure_blocking("net", "tester", 100)
+            .unwrap();
+        let profile = base
+            .db
+            .profile_get_blocking("net", "tester")
+            .unwrap()
+            .unwrap();
+        let mut logs = base.log.subscribe();
+        let worker = spawn_worker(path, "exposure".into(), base.clone()).unwrap_or_else(|| {
+            let mut messages = Vec::new();
+            while let Ok(event) = logs.try_recv() {
+                messages.push(event.message);
+            }
+            panic!("Exposure failed to load: {}", messages.join("; "));
+        });
+        let workers = std::slice::from_ref(&worker);
+        publish_commands(&base, workers);
+        publish_settings(&base, workers);
+        publish_achievements(&base, workers);
+        base.settings.lock().unwrap().set_override(
+            "exposure",
+            "cooldown_seconds",
+            jeeves_abi::SettingScope::Network,
+            "net",
+            "",
+            Some("0".into()),
+        );
+        let send = |text: &str| {
+            let mut env = envelope("net", text, false);
+            if let Event::Message(msg) = &mut env.event {
+                msg.user_id = profile.id.clone();
+            }
+            let (reply, rx) = std::sync::mpsc::sync_channel(1);
+            worker
+                .tx
+                .send(WorkerMsg::Capture {
+                    envelope: Arc::new(env),
+                    reply,
+                })
+                .unwrap();
+            rx.recv_timeout(Duration::from_secs(10)).unwrap().join(" ")
+        };
+        assert!(send("!hide").contains("suspended"));
+        assert!(base
+            .db
+            .kv_list_module_blocking("exposure")
+            .unwrap()
+            .is_empty());
+        career::select(&base, workers, "net", Some("exposure")).unwrap();
+        assert!(send("!hide").contains("$75"));
+        let key = format!("career:6e6574:{}", profile.id);
+        let raw = base.db.kv_get_blocking("exposure", &key).unwrap().unwrap();
+        let mut state: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["balance"], 75);
+        // Recover from a lost award acknowledgement without paying or awarding twice.
+        state["pending"] =
+            serde_json::json!({"sequence": 1, "photos": 1, "upgrades": 0, "mythicals": 0});
+        base.db
+            .kv_set_blocking("exposure", &key, &state.to_string())
+            .unwrap();
+        assert!(send("!exposure stats").contains("cash $75"));
+        let awards = base
+            .db
+            .achievements_export_blocking("net", &profile.id)
+            .unwrap();
+        assert_eq!(
+            awards
+                .stats
+                .iter()
+                .find(|s| s.module == "exposure" && s.stat == "photos")
+                .unwrap()
+                .value,
+            1
+        );
+        state["pending"] = serde_json::Value::Null;
+        // Purchasing an upgrade changes cash, not lifetime earnings or an active assignment's camera.
+        state["balance"] = 1_000_000.into();
+        state["earned"] = 1_000_000.into();
+        base.db
+            .kv_set_blocking("exposure", &key, &state.to_string())
+            .unwrap();
+        assert!(send("!exposure buy").contains("Charity Shop Compact"));
+        state = serde_json::from_str(&base.db.kv_get_blocking("exposure", &key).unwrap().unwrap())
+            .unwrap();
+        assert_eq!(state["balance"], 999_500);
+        assert_eq!(state["earned"], 1_000_000);
+        assert_eq!(state["tier"], 1);
+        assert_eq!(state["assignment"]["tier"], 0);
+        assert!(send("!hide").contains("already on assignment"));
+        assert!(send("!snap").contains("Remain inconspicuous"));
+        state["assignment"]["ready"] = 0.into();
+        base.db
+            .kv_set_blocking("exposure", &key, &state.to_string())
+            .unwrap();
+        assert!(send("!snap").contains("EXCLUSIVE"));
+        let raw = base.db.kv_get_blocking("exposure", &key).unwrap().unwrap();
+        let state: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["photos"], 2);
+        assert!(state["assignment"].is_null());
+        assert!(send("!snap").contains("no assignment"));
+        operator_control::command(&base, workers, "exposure", Some(false)).unwrap();
+        assert!(send("!hide").is_empty());
+        assert!(send("!exposure stats").is_empty());
+        assert_eq!(
+            base.db.kv_get_blocking("exposure", &key).unwrap().unwrap(),
+            raw
+        );
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        worker
+            .tx
+            .send(WorkerMsg::AdminCommand {
+                request: ModuleAdminCommandRequest {
+                    server: "net".into(),
+                    args: "test".into(),
+                },
+                reply,
+            })
+            .unwrap();
+        assert!(rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap_err()
+            .contains("disabled"));
+        // Privacy hooks remain available while ordinary operations are paused.
+        let exported = collect_module_exports(
+            workers,
+            &base,
+            &DataSubject {
+                server: "net".into(),
+                profile_id: profile.id.clone(),
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(exported.len(), 1);
+        operator_control::command(&base, workers, "exposure", Some(true)).unwrap();
+        assert!(send("!exposure stats").contains("2 photographs"));
+        // Simulate restoration without a fishing WASM dependency in this test.
+        base.db
+            .config_set_blocking("career.active.net", Some("fishing"))
+            .unwrap();
+        assert!(send("!hide").contains("suspended"));
+        assert_eq!(
+            base.db.kv_get_blocking("exposure", &key).unwrap().unwrap(),
+            raw
+        );
+        let _ = worker.tx.send(WorkerMsg::Shutdown);
     }
 
     #[test]

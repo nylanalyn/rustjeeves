@@ -5,6 +5,26 @@ for conventions.
 
 ## Milestones
 
+- [x] **Complete module controls through the admin router.** `module <name> status|enable|disable`
+      persists a global host-owned flag and gates messages, captured commands, timers, module-admin
+      calls, startup init, and achievement backfill. Per-module operation locks drain active work;
+      queued work rechecks at execution. Lifecycle export/deletion and all stored data remain
+      available. Existing Fluxer forwarding needs no change. Career selection and operator pause
+      now use host configuration rather than module KV, avoiding phantom lifecycle dependencies.
+      Tests cover persistence, in-flight drain, unknown names, fail-closed flags, disabled gameplay,
+      and privacy export while paused. Workspace tests: 277 passed, four ignored; formatting
+      and clippy with warnings denied pass. No live control was changed.
+
+- [ ] **Exposure temporary fishing replacement — implementation in progress.** Core module,
+      persisted per-network career selector, authenticated admin API commands, retirement guidance,
+      isolated lifecycle hooks, achievements, camera cycles, and local encounter content are
+      implemented. Fishing remains the default and its module is unchanged. Exposure is built locally but not
+      deployed or activated. Workspace tests (275 passed, four ignored), Exposure tests (five),
+      release WASM build, formatting, and warning-free clippy passed. The `fluxer-port` relay in
+      `~/code/discord-admin-relay` already forwards arbitrary admin commands; no relay change
+      is needed. Live deployment and reversal rehearsal remain pending.
+      See [EXPOSURE_PLAN.md](EXPOSURE_PLAN.md) for design, validation, and rollout status.
+
 - [x] **M0 — Scaffold.** Cargo workspace; `jeeves` binary + `jeeves-abi` crates;
       `modules-src/admin` plugin crate; `modules/` runtime dir. Deps: `tokio`, `irc`, `rusqlite`,
       `ratatui`, `crossterm`, `extism`, `serde`, `serde_json`, `clap`, `anyhow`. `cargo build`
