@@ -678,7 +678,7 @@ fn fold_nick(_server: &str, nick: &str) -> String {
 fn lifetime_xp(p: &Player) -> i64 {
     (0..p.level)
         .map(xp_for_level)
-        .sum::<i64>()
+        .fold(0i64, i64::saturating_add)
         .saturating_add(p.xp)
 }
 
@@ -688,7 +688,10 @@ fn lifetime_xp(p: &Player) -> i64 {
 /// spendable — it always was, in its own universe.
 fn merge_stashed_universes(state: &mut State) {
     for (key, worlds) in state.stash.drain() {
-        let merged = worlds.iter().map(lifetime_xp).sum::<i64>();
+        let merged = worlds
+            .iter()
+            .map(lifetime_xp)
+            .fold(0i64, i64::saturating_add);
         if let Some(p) = state.players.get_mut(&key) {
             p.xp = lifetime_xp(p).saturating_add(merged);
             p.level = 0;
@@ -1312,7 +1315,30 @@ fn max_level(at: i64) -> i64 {
 }
 
 fn xp_for_level(level: i64) -> i64 {
-    (100.0 * ((level + 1) as f64).powf(1.5)) as i64
+    (100.0 * (level.saturating_add(1).max(1) as f64).powf(1.5)) as i64
+}
+
+/// A nested catch can pay at most one quarter of its water's level requirement,
+/// including every bonus. Use the cast location, even when it rolls a shallower fish.
+/// This keeps four or more catches per level at depth without capping progression.
+fn bounded_catch_xp(raw: f64, location: &Location) -> i64 {
+    let limit = if parse_nest_location(&location.name).is_some() {
+        (xp_for_level(location.level) / 4).max(1)
+    } else {
+        i64::MAX / 16
+    };
+    if raw.is_nan() {
+        return 0;
+    }
+    (raw.clamp(0.0, limit as f64) as i64).min(limit)
+}
+
+/// Keep both ledgers nonnegative and saturate at their storage boundary.
+fn grant_xp(player: &mut Player, amount: i64) {
+    let amount = amount.max(0);
+    let seasonal = season_stats_mut(player);
+    seasonal.xp_earned = seasonal.xp_earned.max(0).saturating_add(amount);
+    player.xp = player.xp.max(0).saturating_add(amount);
 }
 
 // ── nested voids: the world inside the Void ──────────────────────────────────
@@ -2225,9 +2251,9 @@ fn check_level_up(player: &mut Player) -> Option<i64> {
 fn xp_for_next_levels(level: i64, xp: i64, count: i64) -> i64 {
     let (mut tl, mut tx, mut grant, mut gained) = (level, xp, 0i64, 0i64);
     while gained < count {
-        grant += (xp_for_level(tl) - tx).max(0);
+        grant = grant.saturating_add(xp_for_level(tl).saturating_sub(tx).max(0));
         tx = 0;
-        tl += 1;
+        tl = tl.saturating_add(1);
         gained += 1;
     }
     grant
@@ -3284,6 +3310,51 @@ mod tests {
         // An astronomical player level falls back to a bundled location instead of overflowing.
         let loc = location_for_level(i64::MAX, NESTED_VOID_START);
         assert!(data().locations.iter().any(|l| l.name == loc.name));
+    }
+
+    #[test]
+    fn runaway_void_rewards_are_bounded_after_all_bonuses() {
+        for (nest, base, raw) in [(12, 6, 494_771_571.0), (68, 2, f64::INFINITY)] {
+            let location = nest_location(nest, base).unwrap();
+            let reward = bounded_catch_xp(raw, &location);
+            assert_eq!(reward, xp_for_level(location.level) / 4);
+            let mut player = Player {
+                level: location.level,
+                xp: xp_for_level(location.level) - 1,
+                ..Default::default()
+            };
+            grant_xp(&mut player, reward);
+            check_level_up(&mut player);
+            assert_eq!(player.level, location.level + 1);
+            assert!(player.xp >= 0 && player.xp < xp_for_level(player.level));
+        }
+    }
+
+    #[test]
+    fn catch_bound_preserves_small_rewards_and_rejects_invalid_values() {
+        let location = nest_location(1, 0).unwrap();
+        assert_eq!(bounded_catch_xp(123.75, &location), 123);
+        assert_eq!(bounded_catch_xp(f64::NAN, &location), 0);
+        assert_eq!(bounded_catch_xp(-1.0, &location), 0);
+        let ordinary = &data().locations[0];
+        assert_eq!(bounded_catch_xp(500.0, ordinary), 500);
+    }
+
+    #[test]
+    fn xp_ledgers_saturate_instead_of_wrapping() {
+        let mut player = Player {
+            xp: i64::MAX - 1,
+            season_stats: Some(model::SeasonStats {
+                xp_earned: i64::MAX - 2,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        grant_xp(&mut player, 10);
+        assert_eq!(player.xp, i64::MAX);
+        assert_eq!(player.season_stats.as_ref().unwrap().xp_earned, i64::MAX);
+        assert!(xp_for_level(i64::MAX) > 0);
+        assert_eq!(xp_for_next_levels(i64::MAX - 1, 0, 3), i64::MAX);
     }
 
     #[test]

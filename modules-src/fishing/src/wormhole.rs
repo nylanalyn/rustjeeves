@@ -152,8 +152,7 @@ pub(super) fn resolve_wormhole_reel(
         let task = quest_task_text(&quest);
         let player = state.players.get_mut(key).expect("quest holder exists");
         player.wormhole.as_mut().expect("checked above").casts += 1;
-        player.xp += 5;
-        season_stats_mut(player).xp_earned += 5;
+        grant_xp(player, 5);
         save_state(state)?;
         return ctx.say(
             "fishing.wormhole.miss",
@@ -169,8 +168,7 @@ pub(super) fn resolve_wormhole_reel(
     };
     let player = state.players.get_mut(key).expect("quest holder exists");
     let grant = xp_for_next_levels(player.level, player.xp, WORMHOLE_REWARD_LEVELS);
-    player.xp += grant;
-    season_stats_mut(player).xp_earned += grant;
+    grant_xp(player, grant);
     let level_before = player.level;
     let new_level = check_level_up(player);
     player.wormhole = None;

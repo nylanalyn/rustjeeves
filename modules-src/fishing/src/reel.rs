@@ -195,8 +195,7 @@ pub(super) fn cmd_reel(ctx: &Ctx) -> Result<(), Error> {
         let player = state.players.entry(key.clone()).or_default();
         player.nick = ctx.nick.to_string();
         player.junk_collected += 1;
-        player.xp += 5;
-        season_stats_mut(player).xp_earned += 5;
+        grant_xp(player, 5);
         let junk = junk_item(&mut rng, &location.kind);
         save_state(&state)?;
         return ctx.say(
@@ -393,23 +392,22 @@ pub(super) fn cmd_reel(ctx: &Ctx) -> Result<(), Error> {
         .copied()
         .unwrap_or(1);
     let weight_bonus = 1.0 + (weight / 50.0);
-    let mut xp = (10.0 * rarity_mult as f64 * weight_bonus) as i64;
-    // Nested-void catches pay scaled XP so the unchanged level curve stays beatable at depth.
+    let mut xp = 10.0 * rarity_mult as f64 * weight_bonus;
+    // Retain configured bonuses, but bound the final payout to the location curve.
     if let Some((nest, _)) = parse_nest_location(&location_name) {
-        xp = (xp as f64
-            * data()
-                .void_nests
-                .xp_multiplier_per_nest
-                .powi((nest - 1).max(0) as i32)) as i64;
+        xp *= data()
+            .void_nests
+            .xp_multiplier_per_nest
+            .powi((nest - 1).max(0) as i32);
     }
     if effect.as_deref() == Some("xp_boost") {
-        xp = (xp as f64 * ev_mult) as i64;
+        xp *= ev_mult;
     }
     if art_xp > 0.0 {
-        xp = (xp as f64 * (1.0 + art_xp)) as i64;
+        xp *= 1.0 + art_xp;
     }
     if player.xp_boost_catches > 0 {
-        xp *= 2;
+        xp *= 2.0;
         player.xp_boost_catches -= 1;
         bonus_msgs.push(themed("bonus_rod_boost", &["Rod boost! x2 XP."], &[])?);
         if player.xp_boost_catches == 0 {
@@ -441,9 +439,8 @@ pub(super) fn cmd_reel(ctx: &Ctx) -> Result<(), Error> {
             &[("catches", "5")],
         )?);
     }
-    let total_xp = xp + extra;
-    player.xp += total_xp;
-    season_stats_mut(player).xp_earned += total_xp;
+    let total_xp = bounded_catch_xp(xp + extra as f64, &location);
+    grant_xp(player, total_xp);
 
     // Consume a rigged lure and note its payoff.
     let lure_reveal = match lure.as_deref() {

@@ -225,6 +225,21 @@ At completion of v2, `cargo build --workspace`, `cargo clippy --workspace`, and 
       WASM execution; the normal repository configuration has no active rules.
 - [x] **`build-modules.sh`.** Builds every `modules-src/*` to wasm and installs into `modules/`;
       detects a missing wasm `std` and prints the distro-specific fix.
+- [x] **Fishing XP overflow protection (2026-12-03).** Cap nested catch payouts, including
+      all bonuses, at one quarter of the cast location's level requirement. Saturate XP ledger
+      additions, migration totals, and quest/dynamite reward arithmetic; regression tests cover
+      the runaway trout reward and an overflowing deep-Void reward. Operator repair of the
+      affected live save was repaired with operator approval: styx restored to level 111,
+      zero spendable XP, and 5,010,132 seasonal XP reconstructed from season start level 32.
+      Only those three fields changed; catches, records, titles, and other statistics remain.
+      A private SQLite online backup preceded the transactional repair. All 79 fishing tests
+      and Clippy pass; release WASM installed and live reload confirmed, with the previous
+      module backed up.
+      Reconciled with the ranked aquarium changes from Tenebrae; all 36 module native test
+      suites, workspace/module Clippy, formatting checks, and release WASM builds pass.
+      Serial workspace verification on Vesper: 266 passed, 4 ignored, with the unchanged
+      `theme::tests::resolve_seeds_default_and_persists` test failing to detect a file edit.
+      Both fishing WASM integration tests pass separately and in the serial workspace run.
 - [x] **Fishing mini-game** (`fishing.wasm`, full `fish_database.json`). Added a `now()` host fn
       (wasm has no clock); host-entropy-seeded game PRNG; one namespaced kv state blob.
   - [x] **Phase 1 — core loop.** `!cast`/`!reel` (10 locations Puddle→The Void, distance,

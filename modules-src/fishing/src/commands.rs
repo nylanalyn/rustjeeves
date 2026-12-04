@@ -1121,7 +1121,7 @@ pub(super) fn cmd_dynamite(ctx: &Ctx) -> Result<(), Error> {
         // Two full levels' worth, then a little extra — level-relative as the curve grows.
         let levels = 2;
         let mut grant = xp_for_next_levels(player.level, player.xp, levels);
-        grant += 80 + rng.below(121) as i64; // 80-200
+        grant = grant.saturating_add(80 + rng.below(121) as i64); // 80-200
 
         let loc_name = location_for_level(player.level, now).name;
         let eligible: Vec<String> = available_location_names(player.level, now);
@@ -1158,8 +1158,7 @@ pub(super) fn cmd_dynamite(ctx: &Ctx) -> Result<(), Error> {
                 haul.push((format!("{}{marker}", fish.name), rarity.to_string(), weight));
             }
         }
-        player.xp += grant;
-        season_stats_mut(player).xp_earned += grant;
+        grant_xp(player, grant);
         let new_level = check_level_up(player);
 
         let haul_str = if haul.is_empty() {

@@ -68,7 +68,9 @@ pub(super) fn legacy_season_stats(player: &Player) -> SeasonStats {
     // save therefore contains one season's totals. Reconstruct earned XP from progression; XP
     // spent on consumables cannot be recovered, but this preserves the old Traveler ordering as
     // closely as the legacy schema permits.
-    let level_xp = (0..player.level).map(xp_for_level).sum::<i64>();
+    let level_xp = (0..player.level)
+        .map(xp_for_level)
+        .fold(0i64, i64::saturating_add);
     SeasonStats {
         xp_earned: level_xp.saturating_add(player.xp),
         fish_caught: player.total_fish,
