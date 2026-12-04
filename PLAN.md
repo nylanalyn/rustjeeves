@@ -230,6 +230,8 @@ At completion of v2, `cargo build --workspace`, `cargo clippy --workspace`, and 
   - [x] **Phase 1 — core loop.** `!cast`/`!reel` (10 locations Puddle→The Void, distance,
         rarity-by-wait, junk, line-breaks, weight, XP + bonuses, level-ups) and the read-only
         displays (`!fishing`/`top`/`location`/`fishinfo`/`aquarium`/`help`).
+        `!aquarium top` ranks up to five retained catches by weight, and `!aquarium full` sends
+        up to twenty privately.
   - [x] **Phase 2 — events, artifacts, lures, chum.** 5%-on-cast timed/location events;
         artifacts via the junk path (+`!discard`); `!lure` (30 XP); `!chum` (250 XP, server-wide).
   - [x] **Phase 3 — champions, seasonal reset, risk toys, admin.** Per-server champions

@@ -43,7 +43,7 @@ pub(super) fn dispatch(ctx: &Ctx, cmd: &str, arg: &str) -> Result<(), Error> {
                 "help" => cmd_help(ctx)?,
                 "champions" | "champion" => cmd_champions(ctx)?,
                 "fishinfo" | "info" => cmd_fishinfo(ctx, rest)?,
-                "aquarium" => cmd_aquarium(ctx)?,
+                "aquarium" => cmd_aquarium(ctx, rest)?,
                 "mastery" => cmd_mastery(ctx, rest)?,
                 "records" => cmd_records(ctx, rest)?,
                 "rod" => cmd_rod(ctx)?,
@@ -346,7 +346,20 @@ pub(super) fn cmd_fishinfo(ctx: &Ctx, arg: &str) -> Result<(), Error> {
     )
 }
 
-pub(super) fn cmd_aquarium(ctx: &Ctx) -> Result<(), Error> {
+fn cmd_aquarium(ctx: &Ctx, arg: &str) -> Result<(), Error> {
+    let private;
+    let (ctx, limit) = match arg.to_ascii_lowercase().as_str() {
+        "" => (ctx, None),
+        "top" => (ctx, Some(5)),
+        "full" => {
+            private = Ctx {
+                dest: ctx.nick,
+                ..*ctx
+            };
+            (&private, Some(20))
+        }
+        _ => return ctx.say("aquarium_usage", &["Usage: !aquarium [top|full]"], &[]),
+    };
     let state = load_state()?;
     let Some(p) = state.players.get(&ctx.key()) else {
         return ctx.say(
@@ -355,20 +368,39 @@ pub(super) fn cmd_aquarium(ctx: &Ctx) -> Result<(), Error> {
             &[("user", ctx.addr)],
         );
     };
-    if p.rare_total() == 0 {
+    if p.rare_catches.is_empty() {
         return ctx.say(
             "aquarium_no_rare",
             &["{user}, no rare or legendary catches yet."],
             &[("user", ctx.addr)],
         );
     }
-    let mut recent = p.rare_catches.clone();
-    recent.reverse();
-    let items: Vec<String> = recent
-        .iter()
-        .take(6)
+    let mut catches: Vec<_> = p.rare_catches.iter().rev().collect();
+    if limit.is_some() {
+        catches.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+    }
+    let items: Vec<_> = catches
+        .into_iter()
+        .take(limit.unwrap_or(6))
         .map(|c| format!("{} {} ({:.1} lbs)", c.rarity, c.name, c.weight))
         .collect();
+    if limit.is_some() {
+        for (index, chunk) in items.chunks(5).enumerate() {
+            let start = index * 5 + 1;
+            let end = start + chunk.len() - 1;
+            ctx.say(
+                "aquarium_ranked",
+                &["{user}'s heaviest aquarium catches ({start}–{end}): {catches}"],
+                &[
+                    ("user", ctx.addr),
+                    ("start", &start.to_string()),
+                    ("end", &end.to_string()),
+                    ("catches", &chunk.join(", ")),
+                ],
+            )?;
+        }
+        return Ok(());
+    }
     ctx.say(
         "aquarium",
         &["{user}'s aquarium ({total} total): {catches}"],
@@ -587,11 +619,11 @@ pub(super) fn cmd_help(ctx: &Ctx) -> Result<(), Error> {
         .collect::<Vec<_>>();
     let now = now_secs();
     if nested_active(now) {
-        ctx.say("help_nested_voids", &["Fishing: !cast [location] [bait <100-1700 XP>] then wait (1h+, best ~24h, risky after 24h) and !reel, or !recast [lure] [chum] to reel and cast again in one go. Bait spends 100 XP per virtual rarity hour. Also !fishing [nick]/top/location/champions, !fishinfo [loc], !aquarium, !mastery [nick], !records [nick], !rod (level 15+; your rod strengthens with every level), !lure ({lure_cost}xp), !chum ({chum_cost}xp), !discard, and the ill-advised !dynamite. Endgame: leveling never stops — past level 19 the world recurses inside the Void (Puddle in the First Void at 20, onward forever), some catches wear unlocked epithets (Verdant at 20, Ashen at 30, one more each 10 levels), and very rarely a reel snags a wormhole: finish its task inside for a hefty XP prize."], &vars)
+        ctx.say("help_nested_voids", &["Fishing: !cast [location] [bait <100-1700 XP>] then wait (1h+, best ~24h, risky after 24h) and !reel, or !recast [lure] [chum] to reel and cast again in one go. Bait spends 100 XP per virtual rarity hour. Also !fishing [nick]/top/location/champions, !fishinfo [loc], !aquarium [top|full], !mastery [nick], !records [nick], !rod (level 15+; your rod strengthens with every level), !lure ({lure_cost}xp), !chum ({chum_cost}xp), !discard, and the ill-advised !dynamite. Endgame: leveling never stops — past level 19 the world recurses inside the Void (Puddle in the First Void at 20, onward forever), some catches wear unlocked epithets (Verdant at 20, Ashen at 30, one more each 10 levels), and very rarely a reel snags a wormhole: finish its task inside for a hefty XP prize."], &vars)
     } else if expansion_active(now) {
-        ctx.say("help_void_expansion", &["Fishing: !cast [location] [bait <100-1700 XP>] then wait (1h+, best ~24h, risky after 24h) and !reel, or !recast [lure] [chum] to reel and cast again in one go. Bait spends 100 XP per virtual rarity hour. Also !fishing [nick]/top/location/champions, !fishinfo [loc], !aquarium, !mastery [nick], !records [nick], !rod (level 15+; your rod strengthens with every level), !lure ({lure_cost}xp), !chum ({chum_cost}xp), !discard, and the ill-advised !dynamite. Endgame: leveling never stops past 19 — each level wants more XP while fish pay the same; from level 20 some catches wear unlocked epithets (Verdant at 20, Ashen at 30, one more each 10 levels). And very rarely, a reel snags a wormhole: finish its task inside for a hefty XP prize."], &vars)
+        ctx.say("help_void_expansion", &["Fishing: !cast [location] [bait <100-1700 XP>] then wait (1h+, best ~24h, risky after 24h) and !reel, or !recast [lure] [chum] to reel and cast again in one go. Bait spends 100 XP per virtual rarity hour. Also !fishing [nick]/top/location/champions, !fishinfo [loc], !aquarium [top|full], !mastery [nick], !records [nick], !rod (level 15+; your rod strengthens with every level), !lure ({lure_cost}xp), !chum ({chum_cost}xp), !discard, and the ill-advised !dynamite. Endgame: leveling never stops past 19 — each level wants more XP while fish pay the same; from level 20 some catches wear unlocked epithets (Verdant at 20, Ashen at 30, one more each 10 levels). And very rarely, a reel snags a wormhole: finish its task inside for a hefty XP prize."], &vars)
     } else {
-        ctx.say("help", &["Fishing: !cast [location] then wait (1h+, best ~24h, risky after 24h) and !reel, or !recast [lure] [chum] to reel and cast again in one go. Also !fishing [nick]/top/location/champions, !fishinfo [loc], !aquarium, !mastery [nick], !records [nick], !rod (level 15+; your rod strengthens with every level), !lure ({lure_cost}xp), !chum ({chum_cost}xp), !discard, and the ill-advised !dynamite. Endgame: leveling never stops past 19 — each level wants more XP while fish pay the same; from level 20 some catches wear unlocked epithets (Verdant at 20, Ashen at 30, one more each 10 levels). And very rarely, a reel snags a wormhole: finish its task inside for a hefty XP prize."], &vars)
+        ctx.say("help", &["Fishing: !cast [location] then wait (1h+, best ~24h, risky after 24h) and !reel, or !recast [lure] [chum] to reel and cast again in one go. Also !fishing [nick]/top/location/champions, !fishinfo [loc], !aquarium [top|full], !mastery [nick], !records [nick], !rod (level 15+; your rod strengthens with every level), !lure ({lure_cost}xp), !chum ({chum_cost}xp), !discard, and the ill-advised !dynamite. Endgame: leveling never stops past 19 — each level wants more XP while fish pay the same; from level 20 some catches wear unlocked epithets (Verdant at 20, Ashen at 30, one more each 10 levels). And very rarely, a reel snags a wormhole: finish its task inside for a hefty XP prize."], &vars)
     }
 }
 // ── commands: displays ──────────────────────────────────────────────────────

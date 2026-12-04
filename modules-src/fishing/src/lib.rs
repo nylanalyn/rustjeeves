@@ -325,7 +325,7 @@ pub fn commands(_: String) -> FnResult<String> {
         "Show fishing stats and subcommands; leveling never stops, past level 19 the world recurses inside the Void, and some catches wear unlocked epithets.",
     );
     fish.aliases = vec!["fishing".into(), "fishstats".into()];
-    fish.usage = "!fish [nick | recast [loc] [bait N] [lure] [chum] | top | location | champions | help | info [loc] | aquarium | mastery [nick] | records [nick] | rod | fix | heal | lure | chum | discard | dynamite | hands | danger | yes | no | safety | limbs | tips on|off]".into();
+    fish.usage = "!fish [nick | recast [loc] [bait N] [lure] [chum] | top | location | champions | help | info [loc] | aquarium [top|full] | mastery [nick] | records [nick] | rod | fix | heal | lure | chum | discard | dynamite | hands | danger | yes | no | safety | limbs | tips on|off]".into();
     fish.shortcuts = commands::FISH_SHORTCUTS
         .iter()
         .map(|name| {
@@ -350,7 +350,10 @@ fn shortcut_help(name: &str) -> (&'static str, &'static str) {
             "List locations, or show what lives in one.",
             "!fishinfo [location]",
         ),
-        "aquarium" => ("Show your aquarium.", "!aquarium"),
+        "aquarium" => (
+            "Show six recent rare or legendary catches, the five heaviest retained catches with top, or up to twenty by private message with full.",
+            "!aquarium [top|full]",
+        ),
         "mastery" => ("Show lifetime species mastery.", "!mastery [nick]"),
         "records" => ("Show personal specimen records.", "!records [nick]"),
         "rod" => (

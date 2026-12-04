@@ -687,8 +687,10 @@ include European warnings (yellow and up) alongside US ones.
 careers, records, seasons, artifacts, and operator-themed narration. Each angler is stored in their
 own `player:{server}/{id}` KV entry and shared state (casts, chum, events, champions) in `data`, so a
 save rewrites only what changed; saves from older builds that kept every angler inside `data` load
-unchanged and move out on the next save. `!aquarium` keeps the 50 most recent rare catches plus a
-lifetime count. Its only top-level commands are
+unchanged and move out on the next save. The aquarium keeps the 50 most recent rare or legendary
+catches plus a lifetime count. `!aquarium` shows the six newest entries. `!aquarium top` shows up
+to five retained entries by descending weight, and `!aquarium full` privately messages the caller
+up to twenty in the same order. Fishing's only top-level commands are
 `!cast`, `!reel`, and `!fish`; everything else is a `!fish` subcommand (`!fish mastery`,
 `!fish yes`…) with a default shortcut of the old name (`!mastery`, `!yes`…). Its personal opt-in
 `!danger` mode requires a short explicit `!yes`/`!no` confirmation and reuses the same catch,
