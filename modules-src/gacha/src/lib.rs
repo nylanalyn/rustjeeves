@@ -728,14 +728,14 @@ pub fn commands(_: String) -> FnResult<String> {
                 name: "egg".into(),
                 aliases: vec!["eggs".into()],
                 description: "Buy, hatch, and recycle gacha eggs, and admire the shelves.".into(),
-                usage: "!egg [buy | hatch | pull | recycle | odds | shelf [nick|top]]".into(),
+                usage: "!egg [buy | hatch | pull [count|all] | recycle | odds | shelf [nick|top]]".into(),
                 shortcuts: vec![
                     shortcut("hatch", "hatch", "Hatch one egg you own.", "!hatch"),
                     shortcut(
                         "pull",
                         "pull",
-                        "Buy an egg and hatch it at once (50 brass).",
-                        "!pull",
+                        "Buy and hatch eggs (50 brass each); optionally choose a count or all.",
+                        "!pull [count|all]",
                     ),
                     shortcut(
                         "recycle",
@@ -797,6 +797,14 @@ pub fn settings(_: String) -> FnResult<String> {
                 description: "Allow !brass flip and !brass slots.".into(),
                 default: "true".into(),
                 kind: SettingKind::Boolean,
+                scopes: vec![SettingScope::Global, SettingScope::Network],
+                applies_immediately: true,
+            },
+            SettingSpec {
+                key: "max_batch_pulls".into(),
+                description: "Maximum eggs bought and hatched by one pull command (including all).".into(),
+                default: "100".into(),
+                kind: SettingKind::Integer { min: 1, max: 500 },
                 scopes: vec![SettingScope::Global, SettingScope::Network],
                 applies_immediately: true,
             },
@@ -1453,6 +1461,125 @@ fn hatch(
     finish_hatch(server, msg, collection, contents, &event_id)
 }
 
+/// Resolve against the starting balance; duplicate refunds never extend an `all` batch.
+fn pull_count(argument: &str, affordable: u64, limit: u64) -> Option<u64> {
+    if argument.eq_ignore_ascii_case("all") {
+        Some(affordable.min(limit))
+    } else if argument.is_empty() {
+        Some(1)
+    } else if argument.bytes().all(|b| b.is_ascii_digit()) {
+        argument
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && *n <= limit)
+    } else {
+        None
+    }
+}
+
+fn pull(
+    server: &str,
+    msg: &MessagePayload,
+    collection: &mut Collection,
+    argument: &str,
+) -> Result<String, Error> {
+    let limit = setting_string("max_batch_pulls", server, &msg.target, "100")
+        .parse::<u64>()
+        .unwrap_or(100)
+        .clamp(1, 500);
+    let starting_balance = balance(server, &msg.user_id)?;
+    let Some(count) = pull_count(argument, starting_balance / EGG_COST, limit) else {
+        return say(
+            msg,
+            "gacha.pull_usage",
+            "Use !pull [count|all], {honorific}; the batch limit is {limit} eggs.",
+            &[("limit", &limit.to_string())],
+        );
+    };
+    if count == 0 {
+        return cannot_afford(msg, starting_balance);
+    }
+    if count > starting_balance / EGG_COST {
+        return say(
+            msg,
+            "gacha.batch_cannot_afford",
+            "{count} eggs cost {cost} brass; you have {balance}, {honorific}.",
+            &[
+                ("count", &count.to_string()),
+                ("cost", &(count * EGG_COST).to_string()),
+                ("balance", &starting_balance.to_string()),
+            ],
+        );
+    }
+    let mut ordinary = BTreeMap::<Rarity, u64>::new();
+    let mut specials = BTreeMap::<String, u64>::new();
+    let mut completed = 0;
+    let mut duplicates = 0;
+    for _ in 0..count {
+        if buy_egg(server, msg, collection)?.is_some() {
+            break;
+        }
+        let result = hatch(server, msg, collection)?;
+        if count == 1 {
+            return hatch_text(msg, &result, true);
+        }
+        match result {
+            Hatched::Item(item) if item.rarity != Rarity::Mythic => {
+                *ordinary.entry(item.rarity).or_default() += 1;
+            }
+            Hatched::Item(item) => {
+                let label = say(
+                    msg,
+                    "gacha.batch_mythic",
+                    "{item} (mythic)",
+                    &[("item", item.name)],
+                )?;
+                *specials.entry(label).or_default() += 1;
+            }
+            Hatched::Cosmetic(c) | Hatched::DuplicateCosmetic(c) => {
+                let duplicate = matches!(result, Hatched::DuplicateCosmetic(_));
+                duplicates += u64::from(duplicate);
+                let label = say(
+                    msg,
+                    "gacha.batch_cosmetic",
+                    "{item} {value} ({rarity} {kind})",
+                    &[
+                        ("item", c.name),
+                        ("value", c.value),
+                        ("rarity", c.rarity.label()),
+                        ("kind", c.kind.as_str()),
+                    ],
+                )?;
+                *specials.entry(label).or_default() += 1;
+            }
+        }
+        completed += 1;
+    }
+    let mut parts = Vec::new();
+    for (rarity, count) in ordinary {
+        let (key, default) = match rarity {
+            Rarity::Common => ("gacha.batch_common", "{count} common"),
+            Rarity::Rare => ("gacha.batch_rare", "{count} rare"),
+            _ => ("gacha.batch_legendary", "{count} legendary"),
+        };
+        parts.push(say(msg, key, default, &[("count", &count.to_string())])?);
+    }
+    for (item, count) in specials {
+        parts.push(say(
+            msg,
+            "gacha.batch_special",
+            "{count} × {item}",
+            &[("count", &count.to_string()), ("item", &item)],
+        )?);
+    }
+    say(msg, "gacha.batch_pulled",
+        "{user} pays {cost} brass and hatches {count} eggs: {items}. Duplicate wearables: {duplicates} ({refund} brass refunded). Balance: {balance}. !wardrobe lists wearables. Batch limit: {limit}.",
+        &[("cost", &(completed * EGG_COST).to_string()), ("count", &completed.to_string()),
+          ("items", &parts.join(", ")), ("duplicates", &duplicates.to_string()),
+          ("refund", &(duplicates * DUPLICATE_REFUND).to_string()),
+          ("balance", &balance(server, &msg.user_id)?.to_string()), ("limit", &limit.to_string())])
+}
+
 fn cannot_afford(msg: &MessagePayload, balance: u64) -> Result<String, Error> {
     say(
         msg,
@@ -2012,13 +2139,7 @@ pub fn on_message(input: String) -> FnResult<()> {
             let hatched = hatch(server, &msg, &mut collection)?;
             hatch_text(&msg, &hatched, false)?
         }
-        "pull" => match buy_egg(server, &msg, &mut collection)? {
-            Some(balance) => cannot_afford(&msg, balance)?,
-            None => {
-                let hatched = hatch(server, &msg, &mut collection)?;
-                hatch_text(&msg, &hatched, true)?
-            }
-        },
+        "pull" => pull(server, &msg, &mut collection, argument)?,
         "recycle" | "trade" => recycle(server, &msg, &mut collection)?,
         "shelf" => shelf(server, &msg, argument)?,
         "odds" => say(
@@ -2041,6 +2162,27 @@ pub fn on_message(input: String) -> FnResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_counts_are_validated_and_all_is_bounded() {
+        assert_eq!(pull_count("", 20, 100), Some(1));
+        assert_eq!(pull_count("5", 20, 100), Some(5));
+        assert_eq!(pull_count("10", 20, 100), Some(10));
+        assert_eq!(pull_count("ALL", 23, 100), Some(23));
+        assert_eq!(pull_count("all", 1000, 100), Some(100));
+        assert_eq!(pull_count("all", 0, 100), Some(0));
+        for invalid in [
+            "0",
+            "-1",
+            "+5",
+            "1.5",
+            "5 extra",
+            "101",
+            "999999999999999999999999",
+        ] {
+            assert_eq!(pull_count(invalid, 20, 100), None, "{invalid}");
+        }
+    }
 
     #[test]
     fn catalog_has_fifty_items_and_unique_cosmetics() {

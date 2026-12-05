@@ -935,8 +935,14 @@ legendary 15, a new species record 10, and 5 per level gained, scaled by fishing
 `brass_percent`, default 100), and Tower solves award 5 brass plus 10 per floor
 promotion. `!brass`/`!wallet` shows the balance. `!egg` is the module's noun: `!egg` (or `!egg buy`)
 spends 50 brass for one egg, and `hatch`, `pull` (buy and hatch at once), `recycle`, `odds`, and
-`shelf` are subcommands with top-level shortcuts (`!hatch`, `!pull`, …). About one egg in twelve
-(8%) holds a cosmetic (70% common, 25% rare, 5% legendary); otherwise the hatch rolls 85% common,
+`shelf` are subcommands with top-level shortcuts (`!hatch`, `!pull`, …).
+`!pull [count|all]` buys and hatches a batch: numbered requests require enough starting
+brass for the whole batch; `all` uses the starting balance divided by 50 (refunds remain change).
+`gacha.max_batch_pulls` bounds each command (default 100, configurable 1–500); `all` stops at
+that limit. Batch summaries count common, rare, and legendary items, name mythics and wearables,
+and report duplicate wearable refunds and the remaining balance. Each egg uses the existing
+recoverable purchase/hatch flow, with normal achievements and mythic announcements.
+About one egg in twelve (8%) holds a cosmetic (70% common, 25% rare, 5% legendary); otherwise the hatch rolls 85% common,
 11% rare, 3.5% legendary, or 0.5% mythic from a fixed 50-item catalogue of intentionally absurd
 junk. A cosmetic already owned is exchanged for 20 brass. `!shelf` shows the user's best three
 items, `!shelf <user>` inspects another shelf, and `!shelf top` shows the best discoveries across

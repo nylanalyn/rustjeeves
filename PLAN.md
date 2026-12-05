@@ -521,6 +521,8 @@ passes across the workspace and modules; and all eight release WASM modules buil
       active runs, personal bests, room records, and streak achievements; `!hl score` and
       `!hl <user>` expose the room leaderboard without taking over Tarot's `!cards` alias. Normal
       runs award 10/15/20 brass at 5/10/20 streaks, once per threshold per run.
+- [x] **Batch gacha pulls.** `!pull [count|all]` with bounded configurable batches, starting-balance
+      affordability, grouped ordinary rarities, named mythics/wearables, and refund/balance totals.
 - [x] **Brass economy and gacha.** Host-owned, idempotent economy transactions back the normal
       `#games` reward loop: Wordle wins award 10 brass, Darts wins award 20, Tower solves award
       5 brass plus 10 per floor promotion, and high/low streak
