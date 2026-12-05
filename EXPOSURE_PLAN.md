@@ -87,12 +87,12 @@ fishing rhythm rather than copying all of fishing's advanced mechanics or its st
   subcommands. Verify collisions across installed manifests before reserving names.
 - `!hide` starts one persisted assignment per user per network. Store a bounded location ID,
   start/ready timestamps, and session ID. Repeating it must not reroll or overwrite an assignment.
-- A configurable waiting period defaults to 24 hours, following the original idea. `!snap`
+- A configurable minimum wait defaults to one hour; rare-or-better odds increase until 24 hours. `!snap`
   before readiness reports remaining time; after readiness resolves exactly one photograph.
   No assignment expiry, seasonal reset, or spontaneous ready announcement in the first release.
 - The first `!hide` grants an immediate introductory photograph and payout, once per stable
   user per network. Persist its completion with the reward so retries cannot claim it twice.
-  It then starts the ordinary 24-hour assignment, explaining when to return with `!snap`.
+  It then starts the ordinary assignment (one-hour minimum, best odds at 24 hours), explaining when to return with `!snap`.
   Example: a man vaguely resembling George Clooney buying drain unblocker earns $75.
 - Persist the result and consume the assignment before awarding achievements. Retries must
   not duplicate earnings or awards; define crash recovery and deduplication before shipping.
@@ -271,7 +271,7 @@ Keep the mechanism reusable for future events, without introducing a general scr
 
 ## Decisions to settle before implementation
 
-- Confirm network scope and channel-only play; the default assignment is 24 hours with no expiry.
+- Confirm network scope and channel-only play; the default minimum wait is one hour, with improving rarity through 24 hours and no expiry.
 - Finalize camera prices, cycle cost/payout scaling, bonuses, eligibility, and cosmetic reputation thresholds.
 - Review the initial content catalog and draft odds against expected upgrade times.
 - Fluxer routing verified: use the existing text-command interface (examples below).

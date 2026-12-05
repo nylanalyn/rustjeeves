@@ -237,7 +237,19 @@ fn text(id: u16) -> Result<(String, String), Error> {
         themed(&format!("exposure.{key}_headline_{index}"), &[row.1], &[])?,
     ))
 }
-fn rarity(roll: u32, tier: u32) -> usize {
+fn rarity(roll: u32, tier: u32, elapsed: i64) -> usize {
+    // Retain the full catalog odds at 24h. Earlier rare outcomes are thinned
+    // into common photographs, from 1/4 strength at 1h to full strength at 24h.
+    let progress = elapsed.saturating_sub(3600).clamp(0, 82_800) as u32;
+    let rare_slots = 500 + 1500 * progress / 82_800;
+    if roll >= 8000 && roll < 10000 - rare_slots {
+        return 1;
+    }
+    let roll = if roll >= 10000 - rare_slots {
+        8000 + (roll - (10000 - rare_slots)) * 2000 / rare_slots
+    } else {
+        roll
+    };
     // The first ladder moves at most six percentage points from common to uncommon.
     // Later cycles retain these odds; value scaling provides indefinite progression.
     match roll {
@@ -262,8 +274,8 @@ pub(super) struct Photo {
     pub rarity: usize,
     publication: usize,
 }
-pub(super) fn roll(entropy: &mut Entropy, tier: u32) -> Result<Photo, Error> {
-    let rarity = rarity(entropy.below(10000)?, tier);
+pub(super) fn roll(entropy: &mut Entropy, tier: u32, elapsed: i64) -> Result<Photo, Error> {
+    let rarity = rarity(entropy.below(10000)?, tier, elapsed);
     let id = match rarity {
         0 => FAILURE_START + entropy.below(FAILURES.len() as u32)? as usize,
         4..=6 => SPECIAL_START + (rarity - 4) * 2 + entropy.below(2)? as usize,
@@ -288,15 +300,23 @@ impl Photo {
 mod tests {
     use super::*;
     #[test]
+    fn waiting_improves_rare_odds_and_caps_at_one_day() {
+        let rare_count = |elapsed| (0..10000).filter(|&r| rarity(r, 0, elapsed) >= 3).count();
+        assert_eq!(rare_count(3600), 500);
+        assert_eq!(rare_count(45_000), 1250);
+        assert_eq!(rare_count(86_400), 2000);
+        assert_eq!(rare_count(i64::MAX), 2000);
+    }
+    #[test]
     fn exact_baseline_odds_and_reachable_failures_and_mythicals() {
         let mut counts = [0; 7];
         for roll in 0..10000 {
-            counts[rarity(roll, 0)] += 1;
+            counts[rarity(roll, 0, 86_400)] += 1;
         }
         assert_eq!(counts, [500, 4500, 3000, 1400, 500, 90, 10]);
         for tier in [0, 6, 7, MAX_TIER] {
-            assert_eq!(rarity(0, tier), 0);
-            assert_eq!(rarity(9999, tier), 6);
+            assert_eq!(rarity(0, tier, 86_400), 0);
+            assert_eq!(rarity(9999, tier, 86_400), 6);
         }
         const {
             assert!(CATALOG_SIZE >= 200);

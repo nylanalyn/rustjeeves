@@ -504,10 +504,12 @@ while Exposure is selected. Removed aliases do not receive that response.
 
 `modules-src/exposure` implements a channel-only photography game. `!hide` gives each new
 career an immediate $75 orientation photograph and starts its first assignment. Ordinary
-assignments default to 24 hours and never expire; `!snap` resolves and sells a ready photograph.
+assignments allow `!snap` after one hour and never expire. Rare-or-better odds rise linearly
+from 5% at one hour to 20% at 24 hours, then cap; `!snap` resolves and sells the photograph.
+Existing version-one assignments count elapsed time from their inferred original start.
 There are no spontaneous ready messages or scheduled notifications. `!exposure stats`,
 `camera`, `shop`, `buy`, `album [page]`, `top`, and `help` expose progress and upgrades.
-The assignment duration and successful-write cooldown are scoped module settings.
+The minimum wait (`minimum_wait_seconds`) and successful-write cooldown are scoped module settings.
 
 Tabloid dollars belong only to Exposure. Lifetime earnings are separate from spendable cash.
 Camera purchases are sequential, permanent, and apply to the next assignment. After the seventh
@@ -520,7 +522,7 @@ are optional for global completion and have an upgrade prestige track.
 The version-one local catalog has 240 curated subject/activity combinations, six handcrafted
 rare encounters, four photographer failures, and the orientation photo; 40 hiding descriptions
 and 16 fictional publications supply flavor. All encounters are explicitly fictional,
-nonsexual vignettes with compatible tabloid headlines. Baseline outcome probabilities are
+nonsexual vignettes with compatible tabloid headlines. At 24 hours, outcome probabilities are
 5% failed, 45% common, 30% uncommon, 14% rare, 5% epic, 0.9% legendary, and 0.1% mythical.
 First-camera sales range from $0 for failures to $100,000 for mythical results; equipment scales
 these amounts. The free camera can obtain mythical photographs; all cameras can fail.

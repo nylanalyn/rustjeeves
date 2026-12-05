@@ -15,6 +15,10 @@ for conventions.
       and privacy export while paused. Workspace tests: 277 passed, four ignored; formatting
       and clippy with warnings denied pass. No live control was changed.
 
+- [x] **Exposure waiting curve corrected.** Snap unlocks after one hour; rare-or-better
+      odds increase from 5% to 20% at 24 hours and cap there. Existing assignments count
+      elapsed hiding time. Minimum wait is a scoped setting; early snaps retain the assignment.
+
 - [ ] **Exposure temporary fishing replacement — implementation in progress.** Core module,
       persisted per-network career selector, authenticated admin API commands, retirement guidance,
       isolated lifecycle hooks, achievements, camera cycles, and local encounter content are

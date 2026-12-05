@@ -30,8 +30,23 @@ extern "ExtismHost" {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Assignment {
     ready: i64,
+    #[serde(default)]
+    started: Option<i64>,
     tier: u32,
     location: usize,
+}
+impl Assignment {
+    fn started_at(&self) -> i64 {
+        // Version-one assignments stored only the original 24-hour deadline.
+        self.started
+            .unwrap_or_else(|| self.ready.saturating_sub(86_400))
+    }
+    fn remaining(&self, now: i64, minimum: i64) -> i64 {
+        self.started_at()
+            .saturating_add(minimum)
+            .saturating_sub(now)
+            .max(0)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PendingAward {
@@ -184,9 +199,9 @@ pub fn commands(_: String) -> FnResult<String> {
 pub fn settings(_: String) -> FnResult<String> {
     let settings = [
         (
-            "assignment_seconds",
-            "Time spent lurking before !snap; existing assignments retain their deadline.",
-            "86400",
+            "minimum_wait_seconds",
+            "Minimum wait before !snap; rarity improves with elapsed time up to 24 hours.",
+            "3600",
             1,
             604800,
         ),
@@ -423,7 +438,7 @@ pub fn on_message(input: String) -> FnResult<()> {
         _ => false,
     };
     if !valid || sub == "help" {
-        return say(server, msg, "help", "Exposure: !hide → wait → !snap → !exposure buy. First assignment pays immediately. !exposure stats | camera | shop | album [page] | top. Purchases upgrade the next assignment. All encounters are fictional; dollars are game points.", &[]);
+        return say(server, msg, "help", "Exposure: !hide → wait at least 1h (better rare odds up to 24h) → !snap → !exposure buy. First assignment pays immediately. !exposure stats | camera | shop | album [page] | top. Purchases upgrade the next assignment. All encounters are fictional; dollars are game points.", &[]);
     }
     let mut c = load(server, &msg.user_id)?;
     flush_award(server, msg, &mut c)?;
@@ -440,24 +455,26 @@ pub fn on_message(input: String) -> FnResult<()> {
             );
         }
     }
+    let minimum =
+        setting_i64("minimum_wait_seconds", server, Some(&msg.target), 3600).clamp(1, 604800);
     match sub {
         "!hide" => {
-            if let Some(a) = &c.assignment { return say(server, msg, "already_hidden", "You are already on assignment, {honorific}. Your photograph is ready in {seconds} seconds; use !snap.", &[("seconds", &a.ready.saturating_sub(now).max(0).to_string())]); }
+            if let Some(a) = &c.assignment { return say(server, msg, "already_hidden", "You are already on assignment, {honorific}. Your photograph is ready in {seconds} seconds; use !snap.", &[("seconds", &a.remaining(now, minimum).to_string())]); }
             let mut entropy = Entropy::default();
             let location = entropy.below(content::HIDES.len() as u32)? as usize;
-            let duration = setting_i64("assignment_seconds", server, Some(&msg.target), 86400).clamp(1, 604800);
-            c.assignment = Some(Assignment { ready: now.saturating_add(duration), tier: c.tier, location });
+            let duration = setting_i64("minimum_wait_seconds", server, Some(&msg.target), 86400).clamp(1, 604800);
+            c.assignment = Some(Assignment { ready: now.saturating_add(duration), started: Some(now), tier: c.tier, location });
             let intro = c.photos == 0;
             if intro { credit(&mut c, 75, 0, false)?; }
             commit(server, msg, &mut c, now, u64::from(intro), 0, 0)?;
             if intro { say(server, msg, "orientation", "Welcome to Jeeves Media Group, {honorific}. You photograph a man vaguely resembling George Clooney buying drain unblocker. Your introductory photograph earns $75. Your next assignment begins now.", &[])?; }
             let hide = content::hiding(location)?;
-            say(server, msg, "hide", "{location} Your {camera} is ready. Return with !snap in {seconds} seconds, {honorific}.", &[("location", &hide), ("camera", &camera(c.tier)), ("seconds", &duration.to_string())])
+            say(server, msg, "hide", "{location} Your {camera} is ready. Use !snap after {seconds} seconds; rare odds improve until 24 hours, {honorific}.", &[("location", &hide), ("camera", &camera(c.tier)), ("seconds", &duration.to_string())])
         }
         "!snap" => {
             let Some(a) = c.assignment.as_ref() else { return say(server, msg, "no_assignment", "You have no assignment, {honorific}. Use !hide to begin.", &[]); };
-            if now < a.ready { return say(server, msg, "too_early", "Remain inconspicuous, {honorific}. Your photograph is ready in {seconds} seconds.", &[("seconds", &a.ready.saturating_sub(now).to_string())]); }
-            let photo = content::roll(&mut Entropy::default(), a.tier)?;
+            if a.remaining(now, minimum) > 0 { return say(server, msg, "too_early", "Remain inconspicuous, {honorific}. Your photograph is ready in {seconds} seconds.", &[("seconds", &a.remaining(now, minimum).to_string())]); }
+            let photo = content::roll(&mut Entropy::default(), a.tier, now.saturating_sub(a.started_at()))?;
             credit(&mut c, photo.value, photo.id, photo.rarity == 6)?;
             c.assignment = None;
             commit(server, msg, &mut c, now, 1, 0, u64::from(photo.rarity == 6))?;
@@ -581,6 +598,23 @@ pub fn achievement_backfill(input: String) -> FnResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assignment_wait_includes_legacy_time_and_preserves_early_assignment() {
+        let legacy: Assignment =
+            serde_json::from_str(r#"{"ready":186400,"tier":0,"location":0}"#).unwrap();
+        assert_eq!(legacy.started_at(), 100000);
+        assert_eq!(legacy.remaining(103599, 3600), 1);
+        assert_eq!(legacy.remaining(103600, 3600), 0);
+        let current = Assignment {
+            ready: 103600,
+            started: Some(100000),
+            tier: 0,
+            location: 0,
+        };
+        assert_eq!(current.remaining(100000, 3600), 3600);
+        assert_eq!(current.remaining(103600, 3600), 0);
+    }
+
     #[test]
     fn purchases_cross_cycles_without_losing_progress() {
         let mut c = Career {
