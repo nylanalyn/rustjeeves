@@ -531,7 +531,8 @@ these amounts. The free camera can obtain mythical photographs; all cameras can 
 
 Each profile/network career is a single versioned KV record containing its assignment,
 equipment, balances, bounded discoveries, and an achievement outbox. Domain changes commit
-before awards; pending awards retry with a stable deduplication ID. Pure lifecycle hooks handle
+before awards; pending awards retry with a stable deduplication ID. State changes without stat increments
+skip awards; legacy empty pending awards clear safely on the next command. Pure lifecycle hooks handle
 export/deletion, and historical backfill uses absolute totals excluding pending award amounts.
 The Fluxer relay in `~/code/discord-admin-relay` (`fluxer-port`) already forwards arbitrary
 admin commands. In its authorized admin channel use `<bot> career <server> status|fishing|exposure`,

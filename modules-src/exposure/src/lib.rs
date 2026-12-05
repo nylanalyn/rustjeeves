@@ -310,20 +310,29 @@ pub fn achievements(_: String) -> FnResult<String> {
         }],
     })?)
 }
+fn award_increments(p: &PendingAward) -> Vec<StatIncrement> {
+    [
+        ("photos", p.photos),
+        ("upgrades", p.upgrades),
+        ("mythicals", p.mythicals),
+    ]
+    .into_iter()
+    .filter(|(_, amount)| *amount > 0)
+    .map(|(stat, amount)| StatIncrement {
+        stat: stat.into(),
+        amount,
+    })
+    .collect()
+}
 fn flush_award(server: &str, msg: &MessagePayload, c: &mut Career) -> FnResult<()> {
     if let Some(p) = &c.pending {
-        let increments = [
-            ("photos", p.photos),
-            ("upgrades", p.upgrades),
-            ("mythicals", p.mythicals),
-        ]
-        .into_iter()
-        .filter(|(_, amount)| *amount > 0)
-        .map(|(stat, amount)| StatIncrement {
-            stat: stat.into(),
-            amount,
-        })
-        .collect();
+        let increments = award_increments(p);
+        if increments.is_empty() {
+            // Ordinary hides advance domain state without earning an achievement.
+            // Also recover zero-increment pending records written by older builds.
+            c.pending = None;
+            return Ok(save(server, &msg.user_id, c)?);
+        }
         unsafe {
             award_stats(serde_json::to_string(&AwardStatsRequest {
                 server: server.into(),
@@ -598,6 +607,27 @@ pub fn achievement_backfill(input: String) -> FnResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordinary_hide_has_no_award_but_successful_operations_do() {
+        let mut pending = PendingAward {
+            sequence: 2,
+            photos: 0,
+            upgrades: 0,
+            mythicals: 0,
+        };
+        assert!(award_increments(&pending).is_empty());
+        pending.photos = 1;
+        pending.mythicals = 1;
+        let increments = award_increments(&pending);
+        assert_eq!(increments.len(), 2);
+        assert_eq!(increments[0].stat, "photos");
+        assert_eq!(increments[1].stat, "mythicals");
+        pending.photos = 0;
+        pending.mythicals = 0;
+        pending.upgrades = 1;
+        assert_eq!(award_increments(&pending)[0].stat, "upgrades");
+    }
+
     #[test]
     fn assignment_wait_includes_legacy_time_and_preserves_early_assignment() {
         let legacy: Assignment =

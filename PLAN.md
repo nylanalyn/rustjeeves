@@ -5,6 +5,10 @@ for conventions.
 
 ## Milestones
 
+- [x] **Exposure empty-award recovery.** Ordinary hides skip empty achievement awards;
+      zero-increment pending records from earlier builds clear on the next command without
+      changing career progress or assignments. Exposure tests (eight), clippy, and WASM build pass.
+
 - [x] **Retired-module deletion repair.** Retirement clears stale lifecycle registrations
       and completes obsolete deletion steps after purging retired KV. Regression coverage
       verifies repeat migrations preserve active-module data and pending steps. Oddities now
