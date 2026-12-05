@@ -144,7 +144,9 @@ tokens valid for ten minutes. Confirmation (`!mydata confirm <token>` or `!data 
 creates a resumable journal workflow. Each module receives only its own opaque KV entries and
 returns an idempotent mutation plan; the host rejects unknown/duplicate keys and applies each plan
 transactionally. Missing modules and malformed state leave the workflow pending for retry on module
-reload/restart. Host profile rows, identity aliases/accounts, and UUID-owned scheduled jobs are
+reload/restart. Retired modules have lifecycle registrations cleared and obsolete deletion
+steps completed after their KV is purged; shared-only Oddities timers and operator-authored Triggers books are preserved by their hooks.
+Host profile rows, identity aliases/accounts, and UUID-owned scheduled jobs are
 removed only after every registered module completes. Completed, cancelled, and expired journal
 rows retain operational status/timestamps but redact profile and requester identifiers.
 Super-admins may inspect confirmed pending/failed workflow IDs and remaining module counts with

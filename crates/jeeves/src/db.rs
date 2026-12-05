@@ -2732,7 +2732,8 @@ fn migrate(conn: &Connection) -> Result<()> {
 
 /// Modules removed from the project. The scheduler retries jobs for absent modules forever, so a
 /// retired module's timers, KV, and setting overrides are dropped here (idempotently) before the
-/// scheduler loads. Achievement history and theme text are left alone.
+/// scheduler loads. Lifecycle registrations and deletion steps are retired only after
+/// their KV has been purged. Achievement history and theme text are left alone.
 const RETIRED_MODULES: &[&str] = &["pop", "banter", "pug", "cards", "roadtrip"];
 
 /// Modules folded into a successor: (old, new). Achievement progress moves to the successor,
@@ -2764,6 +2765,14 @@ fn purge_retired_modules(conn: &Connection) -> Result<()> {
         ] {
             conn.execute(&format!("DELETE FROM {table} WHERE module = ?1"), [module])?;
         }
+        conn.execute(
+            "DELETE FROM module_lifecycle_registry WHERE module = ?1",
+            [module],
+        )?;
+        conn.execute(
+            "UPDATE data_deletion_modules SET status = 'completed' WHERE module = ?1 AND status != 'completed'",
+            [module],
+        )?;
     }
     Ok(())
 }
@@ -6197,7 +6206,16 @@ fn retired_modules_are_purged_on_migrate() {
             [],
         )
         .unwrap();
+    conn.execute_batch(
+        "INSERT INTO module_lifecycle_registry VALUES ('cards', 1), ('roadtrip', 1), ('hunt', 1);
+         INSERT INTO data_deletion_modules VALUES ('job', 'cards', 'pending'),
+             ('job', 'roadtrip', 'pending'), ('job', 'hunt', 'pending');",
+    )
+    .unwrap();
     migrate(&conn).unwrap();
+    migrate(&conn).unwrap(); // Repeated startup must be harmless.
+    assert_eq!(lifecycle_modules(&conn).unwrap(), vec!["hunt"]);
+    assert_eq!(deletion_module_pending(&conn, "job").unwrap(), vec!["hunt"]);
     let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
     assert_eq!(
         count("SELECT COUNT(*) FROM scheduled_jobs WHERE module = 'pop'"),

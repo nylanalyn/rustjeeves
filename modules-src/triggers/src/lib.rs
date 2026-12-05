@@ -852,3 +852,57 @@ mod tests {
         assert_eq!(book.triggers.len(), 2);
     }
 }
+
+// Operator-authored books are shared configuration; preserve them during profile deletion.
+fn validate_lifecycle(input: &str) -> Result<(), Error> {
+    let request: jeeves_abi::ModuleDataRequest = serde_json::from_str(input)?;
+    if request.version != jeeves_abi::DATA_LIFECYCLE_VERSION {
+        return Err(Error::msg("unsupported lifecycle version"));
+    }
+    for entry in request.entries {
+        if !entry.key.starts_with("book:") || serde_json::from_str::<Book>(&entry.value).is_err() {
+            return Err(Error::msg("unknown triggers state"));
+        }
+    }
+    Ok(())
+}
+#[plugin_fn]
+pub fn data_export(input: String) -> FnResult<String> {
+    validate_lifecycle(&input)?;
+    Ok(serde_json::to_string(&jeeves_abi::ModuleDataResponse {
+        version: jeeves_abi::DATA_LIFECYCLE_VERSION,
+        data: serde_json::json!({}),
+    })?)
+}
+#[plugin_fn]
+pub fn data_delete(input: String) -> FnResult<String> {
+    validate_lifecycle(&input)?;
+    Ok(serde_json::to_string(&jeeves_abi::ModuleDataDeletePlan {
+        version: jeeves_abi::DATA_LIFECYCLE_VERSION,
+        mutations: vec![],
+    })?)
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use jeeves_abi::{DataSubject, ModuleDataRequest, ModuleKvEntry, DATA_LIFECYCLE_VERSION};
+    #[test]
+    fn shared_books_validate_and_unknown_state_fails() {
+        let mut request = ModuleDataRequest {
+            version: DATA_LIFECYCLE_VERSION,
+            subject: DataSubject {
+                server: "net".into(),
+                profile_id: "user".into(),
+            },
+            aliases: vec![],
+            entries: vec![ModuleKvEntry {
+                key: "book:net:chan".into(),
+                value: serde_json::to_string(&Book::default()).unwrap(),
+            }],
+        };
+        assert!(validate_lifecycle(&serde_json::to_string(&request).unwrap()).is_ok());
+        request.entries[0].value = "broken".into();
+        assert!(validate_lifecycle(&serde_json::to_string(&request).unwrap()).is_err());
+    }
+}

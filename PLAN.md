@@ -5,6 +5,12 @@ for conventions.
 
 ## Milestones
 
+- [x] **Retired-module deletion repair.** Retirement clears stale lifecycle registrations
+      and completes obsolete deletion steps after purging retired KV. Regression coverage
+      verifies repeat migrations preserve active-module data and pending steps. Oddities now
+      exports pure lifecycle hooks preserving shared timers and rejecting unknown state.
+      Triggers hooks likewise preserve validated operator-authored channel books.
+
 - [x] **Complete module controls through the admin router.** `module <name> status|enable|disable`
       persists a global host-owned flag and gates messages, captured commands, timers, module-admin
       calls, startup init, and achievement backfill. Per-module operation locks drain active work;

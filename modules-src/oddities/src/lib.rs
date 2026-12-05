@@ -8,7 +8,7 @@
 //! people who talk more are likelier to be picked, and since the draw waits for the room to be
 //! talking, nobody wins by being first in after a quiet night.
 //!
-//! The only stored state is each network's due time, so there are no data hooks; the unlocks are
+//! The only stored state is each network's due time; lifecycle hooks preserve it. Unlocks are
 //! host-owned achievement rows. Oddities are secret and optional: masked until found, and never
 //! required for catalogue completion.
 
@@ -351,5 +351,61 @@ mod tests {
     fn a_high_rate_still_keeps_the_floor() {
         assert!(gap(WEEK / 28, 1.0) >= MIN_GAP);
         assert!(gap(WEEK / 28, 0.01) > MIN_GAP);
+    }
+}
+
+// Shared network timers contain no subject-owned data. Fail closed if the schema changes.
+fn validate_lifecycle(input: &str) -> Result<(), Error> {
+    let request: jeeves_abi::ModuleDataRequest = serde_json::from_str(input)?;
+    if request.version != jeeves_abi::DATA_LIFECYCLE_VERSION {
+        return Err(Error::msg("unsupported lifecycle version"));
+    }
+    for entry in request.entries {
+        if !entry.key.starts_with("due:")
+            || entry.key.len() <= 4
+            || entry.value.parse::<i64>().is_err()
+        {
+            return Err(Error::msg("unknown oddities state"));
+        }
+    }
+    Ok(())
+}
+#[plugin_fn]
+pub fn data_export(input: String) -> FnResult<String> {
+    validate_lifecycle(&input)?;
+    Ok(serde_json::to_string(&jeeves_abi::ModuleDataResponse {
+        version: jeeves_abi::DATA_LIFECYCLE_VERSION,
+        data: serde_json::json!({}),
+    })?)
+}
+#[plugin_fn]
+pub fn data_delete(input: String) -> FnResult<String> {
+    validate_lifecycle(&input)?;
+    Ok(serde_json::to_string(&jeeves_abi::ModuleDataDeletePlan {
+        version: jeeves_abi::DATA_LIFECYCLE_VERSION,
+        mutations: vec![],
+    })?)
+}
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    #[test]
+    fn shared_timers_are_preserved_and_unknown_state_is_rejected() {
+        let mut request = jeeves_abi::ModuleDataRequest {
+            version: 1,
+            subject: jeeves_abi::DataSubject {
+                server: "net".into(),
+                profile_id: "user".into(),
+            },
+            aliases: vec![],
+            entries: vec![jeeves_abi::ModuleKvEntry {
+                key: "due:net".into(),
+                value: "123".into(),
+            }],
+        };
+        let input = serde_json::to_string(&request).unwrap();
+        assert!(validate_lifecycle(&input).is_ok());
+        request.entries[0].key = "personal:user".into();
+        assert!(validate_lifecycle(&serde_json::to_string(&request).unwrap()).is_err());
     }
 }
