@@ -7,7 +7,6 @@
 //! by a small async forwarder task. Host functions invoked during a plugin call run on that same
 //! thread and reach the rest of the system over channels (and the DB actor's blocking API).
 
-mod career;
 mod host_fns;
 mod operator_control;
 
@@ -144,11 +143,6 @@ enum ModMsg {
         selected: Option<bool>,
         reply: std::sync::mpsc::SyncSender<Result<String>>,
     },
-    Career {
-        server: String,
-        selected: Option<String>,
-        reply: std::sync::mpsc::SyncSender<Result<String>>,
-    },
     Shutdown,
 }
 
@@ -228,21 +222,6 @@ impl ModuleAdminHandle {
         rx.recv_timeout(std::time::Duration::from_secs(25))
             .map_err(|error| {
                 anyhow::anyhow!("module switch timed out: {error}; check status before retrying")
-            })?
-    }
-
-    pub fn career_blocking(&self, server: &str, selected: Option<String>) -> Result<String> {
-        let (reply, rx) = std::sync::mpsc::sync_channel(1);
-        self.tx
-            .send(ModMsg::Career {
-                server: server.into(),
-                selected,
-                reply,
-            })
-            .map_err(|_| anyhow::anyhow!("module host stopped"))?;
-        rx.recv_timeout(std::time::Duration::from_secs(25))
-            .map_err(|error| {
-                anyhow::anyhow!("career command timed out: {error}; check status before retrying")
             })?
     }
 
@@ -595,18 +574,6 @@ fn module_thread(dir: PathBuf, base: ModuleBase, rx: std::sync::mpsc::Receiver<M
             } => {
                 let _ = reply.send(operator_control::command(
                     &base, &workers, &module, selected,
-                ));
-            }
-            ModMsg::Career {
-                server,
-                selected,
-                reply,
-            } => {
-                let _ = reply.send(career::select(
-                    &base,
-                    &workers,
-                    &server,
-                    selected.as_deref(),
                 ));
             }
             ModMsg::Reload => {
@@ -1535,15 +1502,12 @@ fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker>
                         let _ = reply.send(result);
                     }
                     WorkerMsg::AdminCommand { request, reply } => {
-                        let _guard =
-                            career::is_career(&worker_name).then(|| career::GATE.lock().unwrap());
-                        let result =
-                            if career::gameplay_enabled(&base, &worker_name, &request.server, None)
-                            {
-                                call_admin_command(&mut plugin, &request)
-                            } else {
-                                Err("career module is inactive".into())
-                            };
+                        let result = if gameplay_enabled(&base, &worker_name, &request.server, None)
+                        {
+                            call_admin_command(&mut plugin, &request)
+                        } else {
+                            Err("gameplay is disabled on this network".into())
+                        };
                         let _ = reply.send(result);
                     }
                     WorkerMsg::Shutdown => break,
@@ -1657,8 +1621,7 @@ fn run_achievement_backfills(
         .into_iter()
         .filter(|server| server.enabled)
     {
-        let _guard = career::is_career(module).then(|| career::GATE.lock().unwrap());
-        if !career::gameplay_enabled(base, module, &server.label, None) {
+        if !gameplay_enabled(base, module, &server.label, None) {
             continue;
         }
         let previous_version = base
@@ -2620,24 +2583,28 @@ fn dispatch_scheduled(workers: &[Worker], base: &ModuleBase, delivery: Scheduled
     }
 }
 
+// These games apply scoped enablement to direct gameplay as well as ambient traffic.
+fn gameplay_enabled(base: &ModuleBase, module: &str, server: &str, channel: Option<&str>) -> bool {
+    !matches!(module, "fishing" | "exposure")
+        || base
+            .settings
+            .lock()
+            .unwrap()
+            .effective(module, "enabled", Some(server), channel)
+            .is_none_or(|value| value == "true")
+}
+
 fn dispatch_one(
     plugin: &mut extism::Plugin,
     base: &ModuleBase,
     name: &str,
     env: &EventEnvelope,
 ) -> bool {
-    // Hold the same gate as mode changes for the complete operation, including captured
-    // commands and scheduled work. A successful switch cannot race an in-flight career write.
-    let _career_guard = career::is_career(name).then(|| career::GATE.lock().unwrap());
-    if !career::allowed(&base.db, name, &env.server) {
-        career::inactive_response(base, name, env);
-        return false;
-    }
     let channel = match &env.event {
         Event::Message(msg) if !msg.is_private => Some(msg.target.as_str()),
         _ => None,
     };
-    if !career::gameplay_enabled(base, name, &env.server, channel) {
+    if !gameplay_enabled(base, name, &env.server, channel) {
         return false;
     }
     let hook = match env.event {
@@ -2830,92 +2797,17 @@ mod tests {
     }
 
     #[test]
-    fn career_switch_preserves_fishing_and_is_network_scoped() {
-        let (base, _actions) = lifecycle_test_base();
-        let worker = |name: &str| Worker {
-            on_message: true,
-            on_event: true,
-            name: name.into(),
-            commands: vec![],
-            settings: vec![],
-            achievements: None,
-            lifecycle: false,
-            join_events: false,
-            action_events: false,
-            tx: std::sync::mpsc::sync_channel(1).0,
-        };
-        let workers = vec![worker("fishing"), worker("exposure")];
-        base.db
-            .kv_set_blocking("fishing", "precious", "unchanged")
-            .unwrap();
-        assert!(career::allowed(&base.db, "fishing", "net"));
-        assert!(!career::allowed(&base.db, "exposure", "net"));
-        assert!(career::select(&base, &workers[..1], "net", Some("exposure")).is_err());
-        assert!(career::allowed(&base.db, "fishing", "net"));
-        career::select(&base, &workers, "net", Some("exposure")).unwrap();
-        career::select(&base, &workers, "net", Some("exposure")).unwrap();
-        assert!(!career::allowed(&base.db, "fishing", "net"));
-        assert!(career::allowed(&base.db, "exposure", "net"));
-        assert!(career::allowed(&base.db, "fishing", "other"));
-        assert!(career::allowed(&base.db, "dice", "net"));
-        assert!(career::select(&base, &workers, "net", Some("bogus")).is_err());
-        career::select(&base, &workers, "net", Some("fishing")).unwrap();
-        assert_eq!(
-            base.db
-                .kv_get_blocking("fishing", "precious")
-                .unwrap()
-                .as_deref(),
-            Some("unchanged")
-        );
-    }
-
-    #[test]
-    fn career_retirement_uses_effective_aliases_and_settings() {
-        let (base, _actions) = lifecycle_test_base();
-        base.commands.lock().unwrap().replace_specs(
-            vec![(
-                "fishing".into(),
-                CommandSpec {
-                    name: "cast".into(),
-                    description: "Cast".into(),
-                    usage: "!cast".into(),
-                    aliases: vec!["angle".into()],
-                    shortcuts: vec![],
-                },
-            )],
-            Default::default(),
-        );
-        base.db
-            .config_set_blocking("career.active.net", Some("exposure"))
-            .unwrap();
-        let capture_response = |text: &str| {
-            CAPTURE.with(|capture| *capture.borrow_mut() = Some(vec![]));
-            career::inactive_response(&base, "fishing", &envelope("net", text, false));
-            CAPTURE.with(|capture| capture.borrow_mut().take().unwrap())
-        };
-        assert!(capture_response("!angle")[0].contains("industry has collapsed"));
-        base.commands
-            .lock()
-            .unwrap()
-            .set_override("fishing", "cast", Some(vec![]));
-        assert!(capture_response("!angle").is_empty());
-        assert!(capture_response("!cast")[0].contains("!hide"));
-        base.db
-            .config_set_blocking("career.active.net", Some("corrupt"))
-            .unwrap();
-        assert!(!career::allowed(&base.db, "fishing", "net"));
-        assert!(!career::allowed(&base.db, "exposure", "net"));
-        assert!(capture_response("!cast").is_empty());
-    }
-
-    #[test]
-    fn exposure_wasm_roundtrip_and_inactive_capture_gate() {
+    fn fishing_and_exposure_wasm_run_independently() {
         let path = PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../modules-src/exposure/target/wasm32-unknown-unknown/release/exposure.wasm"
         ));
-        if !path.exists() {
-            eprintln!("skipping: build Exposure WASM first");
+        let fishing_path = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../modules-src/fishing/target/wasm32-unknown-unknown/release/fishing.wasm"
+        ));
+        if !path.exists() || !fishing_path.exists() {
+            eprintln!("skipping: build Fishing and Exposure WASM first");
             return;
         }
         let (mut base, _actions) = lifecycle_test_base();
@@ -2939,7 +2831,10 @@ mod tests {
             }
             panic!("Exposure failed to load: {}", messages.join("; "));
         });
-        let workers = std::slice::from_ref(&worker);
+        let fishing = spawn_worker(fishing_path, "fishing".into(), base.clone())
+            .expect("Fishing failed to load");
+        let workers = &[worker, fishing];
+        let [worker, fishing] = workers;
         publish_commands(&base, workers);
         publish_settings(&base, workers);
         publish_achievements(&base, workers);
@@ -2951,7 +2846,7 @@ mod tests {
             "",
             Some("0".into()),
         );
-        let send = |text: &str| {
+        let send_to = |worker: &Worker, text: &str| {
             let mut env = envelope("net", text, false);
             if let Event::Message(msg) = &mut env.event {
                 msg.user_id = profile.id.clone();
@@ -2966,14 +2861,19 @@ mod tests {
                 .unwrap();
             rx.recv_timeout(Duration::from_secs(10)).unwrap().join(" ")
         };
-        assert!(send("!hide").contains("suspended"));
-        assert!(base
-            .db
-            .kv_list_module_blocking("exposure")
-            .unwrap()
-            .is_empty());
-        career::select(&base, workers, "net", Some("exposure")).unwrap();
+        let send = |text: &str| send_to(worker, text);
+        // An upgraded network may still have the old exclusive selection in SQLite.
+        base.db
+            .config_set_blocking("career.active.net", Some("exposure"))
+            .unwrap();
+        assert!(!send_to(fishing, "!cast").is_empty());
+        let fishing_state = base.db.kv_list_module_blocking("fishing").unwrap();
+        assert!(!fishing_state.is_empty());
+        base.db
+            .config_set_blocking("career.active.net", Some("fishing"))
+            .unwrap();
         assert!(send("!hide").contains("$75"));
+        assert!(!send_to(fishing, "!fish").is_empty());
         let key = format!("career:6e6574:{}", profile.id);
         let raw = base.db.kv_get_blocking("exposure", &key).unwrap().unwrap();
         let mut state: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -3014,6 +2914,7 @@ mod tests {
         assert_eq!(state["assignment"]["tier"], 0);
         assert!(send("!hide").contains("already on assignment"));
         assert!(send("!snap").contains("Remain inconspicuous"));
+        state["assignment"]["started"] = 0.into();
         state["assignment"]["ready"] = 0.into();
         base.db
             .kv_set_blocking("exposure", &key, &state.to_string())
@@ -3058,18 +2959,26 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert_eq!(exported.len(), 1);
+        assert!(exported.iter().any(|export| export.module == "exposure"));
         operator_control::command(&base, workers, "exposure", Some(true)).unwrap();
         assert!(send("!exposure stats").contains("2 photographs"));
-        // Simulate restoration without a fishing WASM dependency in this test.
-        base.db
-            .config_set_blocking("career.active.net", Some("fishing"))
-            .unwrap();
-        assert!(send("!hide").contains("suspended"));
-        assert_eq!(
-            base.db.kv_get_blocking("exposure", &key).unwrap().unwrap(),
-            raw
+        for entry in fishing_state {
+            assert_eq!(
+                base.db.kv_get_blocking("fishing", &entry.key).unwrap(),
+                Some(entry.value)
+            );
+        }
+        base.settings.lock().unwrap().set_override(
+            "exposure",
+            "enabled",
+            jeeves_abi::SettingScope::Network,
+            "net",
+            "",
+            Some("false".into()),
         );
+        assert!(send("!exposure stats").is_empty());
+        assert!(!send_to(fishing, "!fish").is_empty());
+        let _ = fishing.tx.send(WorkerMsg::Shutdown);
         let _ = worker.tx.send(WorkerMsg::Shutdown);
     }
 

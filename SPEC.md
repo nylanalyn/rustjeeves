@@ -456,7 +456,7 @@ pure ones.
 
 Every loaded module receives a standard boolean `enabled` setting at global, network, and channel
 scope unless it advertises its own boolean definition. This gates ambient traffic; targeted
-commands and persisted timers ordinarily remain available. Career modules additionally respect
+commands and persisted timers ordinarily remain available. Fishing and Exposure also respect
 this setting for direct gameplay. For a complete operational pause use the admin control below.
 Spontaneous modules should advertise a default of
 `false`. Overrides are retained in SQLite while a module is absent. Ordinary settings cannot hold
@@ -484,28 +484,19 @@ suspension. Already-enqueued transport output is not recalled.
 
 The module must be loaded or have a saved operator flag to be controlled. A saved flag survives
 module removal/reinstallation and can be changed while the file is absent. Enabling permits
-ordinary dispatch; it does not override career selection, ambient/channel settings, permissions,
+ordinary dispatch; it does not override ambient/channel settings, permissions,
 or local rules. The HTTP router remains available even when the WASM admin module is disabled.
 No live module is paused or resumed automatically by deploying these controls.
 
-### Active career game and Exposure
+### Exposure and Fishing
 
-The authenticated localhost admin API accepts `career <server> status`,
-`career <server> fishing`, and `career <server> exposure` through `/v1/command`.
-The server can be omitted when only one network is connected. Fishing is the default.
-Selection is persisted in SQLite under the host configuration key `career.active.<server>` and is
-independent of either game's data. Both WASM files may remain installed. Selecting a missing
-module fails without changing the selection; a missing selected module blocks that career
-until it is loaded or another career is explicitly selected. Corrupt selection fails closed.
-
-Career selection gates messages, captured commands, scheduled deliveries, module-admin calls,
-and startup achievement backfill. A shared gate waits for a running career operation before
-persisting a switch; queued operations check the current selection when they execute. Scoped
-`enabled=false` settings additionally block career gameplay, including direct commands.
-Lifecycle export and deletion remain available while a career is inactive. Fishing source
-and records are not converted or reset. Time continues normally while a career is inactive.
-Fishing commands, including effective operator aliases, receive themed retirement guidance
-while Exposure is selected. Removed aliases do not receive that response.
+When both WASM modules are installed and enabled, Fishing and Exposure run together on the
+same network and channel. Each game uses its own commands and saved records. Existing
+`career.active.<server>` values are ignored, and the former `career` admin selector is removed.
+Use `module fishing status|enable|disable` or `module exposure status|enable|disable` for
+independent global control through the admin API or Fluxer relay. Each game also honors its own
+scoped `enabled` setting for direct gameplay. Profile export and deletion remain available while
+a game is paused.
 
 `modules-src/exposure` implements a channel-only photography game. `!hide` gives each new
 career an immediate $75 orientation photograph and starts its first assignment. Ordinary
@@ -537,13 +528,6 @@ equipment, balances, bounded discoveries, and an achievement outbox. Domain chan
 before awards; pending awards retry with a stable deduplication ID. State changes without stat increments
 skip awards; legacy empty pending awards clear safely on the next command. Pure lifecycle hooks handle
 export/deletion, and historical backfill uses absolute totals excluding pending award amounts.
-The Fluxer relay in `~/code/discord-admin-relay` (`fluxer-port`) already forwards arbitrary
-admin commands. In its authorized admin channel use `<bot> career <server> status|fishing|exposure`,
-where `<bot>` is the configured relay trigger. No relay-side command registration is needed.
-This integration has been checked in source; live deployment/reversal rehearsal is pending.
-Exposure and the other modules have been built into the local ignored `modules/` directory
-for pre-commit validation. No running bot or server deployment is changed or activated. See [EXPOSURE_PLAN.md](EXPOSURE_PLAN.md) for the design and rollout.
-
 ### Commands and aliases
 
 Modules advertise canonical commands, descriptions, usage, and default aliases through the

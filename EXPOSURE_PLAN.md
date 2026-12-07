@@ -1,9 +1,11 @@
-# Exposure — temporary fishing replacement proposal
+# Exposure design and original rollout proposal
 
-Status: core implementation written, 2026-12-04; balance values remain tunable. Built locally, not deployed or activated.
-This is the source of truth for the temporary event design. SPEC.md describes implemented behavior.
-The design below records intent; the implementation status at the end distinguishes delivered work
-from remaining integration and rollout tasks.
+Fishing and Exposure now run independently. Install both WASM modules to offer both games.
+Use `module fishing status|enable|disable` and `module exposure status|enable|disable`
+in the existing admin interface for global controls. Each game also honors its own scoped
+`enabled` setting. Old network selections are ignored. See [SPEC.md](SPEC.md) for current behavior.
+
+The rest of this document records the original temporary replacement proposal and its validation.
 
 ## Intent and tone
 

@@ -9,7 +9,7 @@ for conventions.
       traffic out of message-only workers. Worker queue failures are aggregated by module and
       rate-limited to one error summary per 30 seconds, preserving event-loss visibility.
       Regression coverage exercises startup bursts and summary counts.
-      Formatting and workspace clippy pass. Module tests: 45 passed; Exposure exclusive-shot,
+      Formatting and workspace clippy pass. Module tests: 45 passed; the then-current Exposure exclusive-shot,
       cosmetic brass exhaustion, and admin ping timeout checks failed with installed WASM.
 
 - [x] **Exposure empty-award recovery.** Ordinary hides skip empty achievement awards;
@@ -36,15 +36,9 @@ for conventions.
       odds increase from 5% to 20% at 24 hours and cap there. Existing assignments count
       elapsed hiding time. Minimum wait is a scoped setting; early snaps retain the assignment.
 
-- [ ] **Exposure temporary fishing replacement — implementation in progress.** Core module,
-      persisted per-network career selector, authenticated admin API commands, retirement guidance,
-      isolated lifecycle hooks, achievements, camera cycles, and local encounter content are
-      implemented. Fishing remains the default and its module is unchanged. Exposure is built locally but not
-      deployed or activated. Workspace tests (275 passed, four ignored), Exposure tests (five),
-      release WASM build, formatting, and warning-free clippy passed. The `fluxer-port` relay in
-      `~/code/discord-admin-relay` already forwards arbitrary admin commands; no relay change
-      is needed. Live deployment and reversal rehearsal remain pending.
-      See [EXPOSURE_PLAN.md](EXPOSURE_PLAN.md) for design, validation, and rollout status.
+- [x] **Exposure and Fishing run side by side.** Both games can be active in the same
+      channel with independent progress and controls. The host ignores old career selections
+      and uses each game's existing scoped settings and operator pause. Production rollout is pending.
 
 - [x] **M0 — Scaffold.** Cargo workspace; `jeeves` binary + `jeeves-abi` crates;
       `modules-src/admin` plugin crate; `modules/` runtime dir. Deps: `tokio`, `irc`, `rusqlite`,
