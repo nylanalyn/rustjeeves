@@ -5,6 +5,13 @@ for conventions.
 
 ## Milestones
 
+- [x] **Reboot module queue spam.** Dispatch skips absent guest hooks, keeping raw IRC startup
+      traffic out of message-only workers. Worker queue failures are aggregated by module and
+      rate-limited to one error summary per 30 seconds, preserving event-loss visibility.
+      Regression coverage exercises startup bursts and summary counts.
+      Formatting and workspace clippy pass. Module tests: 45 passed; Exposure exclusive-shot,
+      cosmetic brass exhaustion, and admin ping timeout checks failed with installed WASM.
+
 - [x] **Exposure empty-award recovery.** Ordinary hides skip empty achievement awards;
       zero-increment pending records from earlier builds clear on the next command without
       changing career progress or assignments. Exposure tests (eight), clippy, and WASM build pass.

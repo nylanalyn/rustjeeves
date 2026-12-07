@@ -394,6 +394,7 @@ pub fn spawn(
         export_dir: paths.export_dir,
         local_rules,
         senders: Arc::new(Mutex::new(HashMap::new())),
+        event_drops: Arc::default(),
     };
     std::thread::Builder::new()
         .name("jeeves-modules".into())
@@ -492,9 +493,42 @@ struct ModuleBase {
     export_dir: PathBuf,
     local_rules: LocalRules,
     senders: WorkerSenders,
+    event_drops: Arc<Mutex<EventDrops>>,
+}
+
+#[derive(Default)]
+struct EventDrops {
+    last_report: Option<std::time::Instant>,
+    counts: std::collections::BTreeMap<String, u64>,
+}
+
+impl EventDrops {
+    fn report(&mut self, dropped: Vec<String>, now: std::time::Instant) -> Option<String> {
+        for name in dropped {
+            let count = self.counts.entry(name).or_default();
+            *count = count.saturating_add(1);
+        }
+        if self.counts.is_empty()
+            || self
+                .last_report
+                .is_some_and(|last| now.duration_since(last).as_secs() < 30)
+        {
+            return None;
+        }
+        let counts = std::mem::take(&mut self.counts);
+        self.last_report = Some(now);
+        let details = counts
+            .into_iter()
+            .map(|(name, count)| format!("{name}: {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!("module worker queues unavailable; dropped event deliveries ({details}); further drops summarized at most once every 30s"))
+    }
 }
 
 struct Worker {
+    on_message: bool,
+    on_event: bool,
     name: String,
     /// Holds the `join_events` capability, so it receives `Event::UserJoined`.
     join_events: bool,
@@ -1437,7 +1471,11 @@ fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker>
                     );
                 }
             }
-            let _ = ready_tx.send(Ok((commands, settings, achievements, lifecycle)));
+            let hooks = (
+                plugin.function_exists("on_message"),
+                plugin.function_exists("on_event"),
+            );
+            let _ = ready_tx.send(Ok((commands, settings, achievements, lifecycle, hooks)));
             base.log
                 .info("modules", format!("loaded module '{worker_name}'"));
             while let Ok(msg) = rx.recv() {
@@ -1514,10 +1552,12 @@ fn spawn_worker(path: PathBuf, name: String, base: ModuleBase) -> Option<Worker>
         })
         .unwrap_or_else(|e| panic!("spawn worker for {name}: {e}"));
     match ready_rx.recv_timeout(std::time::Duration::from_secs(25)) {
-        Ok(Ok((commands, settings, achievements, lifecycle))) => {
+        Ok(Ok((commands, settings, achievements, lifecycle, hooks))) => {
             senders.lock().unwrap().insert(name.clone(), tx.clone());
             let capabilities = load_capabilities(&base_capabilities_path, &name, &startup_log);
             Some(Worker {
+                on_message: hooks.0,
+                on_event: hooks.1,
                 join_events: capabilities.contains("join_events"),
                 action_events: capabilities.contains("action_events"),
                 name,
@@ -2438,7 +2478,7 @@ fn now_secs() -> i64 {
 }
 
 /// Dispatch without blocking the other modules. A full worker queue means only that module is
-/// behind; its event is dropped and clearly logged.
+/// behind; its event is dropped and reported in a rate-limited summary.
 fn dispatch(plugins: &[Worker], base: &ModuleBase, env: &EventEnvelope) {
     let target = match &env.event {
         // An action is never a command, whatever it says.
@@ -2472,7 +2512,14 @@ fn dispatch(plugins: &[Worker], base: &ModuleBase, env: &EventEnvelope) {
     let canonical = target
         .as_ref()
         .map(|target| Arc::new(canonicalized_event(env, target)));
+    let mut dropped = Vec::new();
     for worker in plugins {
+        if !match &env.event {
+            Event::Message(_) => worker.on_message,
+            _ => worker.on_event,
+        } {
+            continue;
+        }
         if matches!(env.event, Event::UserJoined { .. }) && !worker.join_events {
             continue;
         }
@@ -2516,10 +2563,17 @@ fn dispatch(plugins: &[Worker], base: &ModuleBase, env: &EventEnvelope) {
             (Some(target), Some(canonical)) if target.module == worker.name => canonical.clone(),
             _ => original.clone(),
         };
-        if let Err(e) = worker.tx.try_send(WorkerMsg::Event(event)) {
-            base.log
-                .error("modules", format!("{}: event dropped ({e})", worker.name));
+        if worker.tx.try_send(WorkerMsg::Event(event)).is_err() {
+            dropped.push(worker.name.clone());
         }
+    }
+    if let Some(report) = base
+        .event_drops
+        .lock()
+        .unwrap()
+        .report(dropped, std::time::Instant::now())
+    {
+        base.log.error("modules", report);
     }
 }
 
@@ -2618,6 +2672,29 @@ mod tests {
     use std::fs;
     use std::time::Duration;
 
+    #[test]
+    fn dropped_events_are_aggregated_and_rate_limited() {
+        let mut drops = EventDrops::default();
+        let now = std::time::Instant::now();
+        let first = drops
+            .report(vec!["animal".into(), "dice".into()], now)
+            .unwrap();
+        assert!(first.contains("animal: 1, dice: 1"));
+        for _ in 0..100 {
+            assert!(drops
+                .report(vec!["dice".into()], now + Duration::from_secs(1))
+                .is_none());
+        }
+        // Even after overload ends, the next event flushes the suppressed counts.
+        let summary = drops
+            .report(Vec::new(), now + Duration::from_secs(30))
+            .unwrap();
+        assert!(summary.contains("dice: 100"));
+        assert!(drops
+            .report(Vec::new(), now + Duration::from_secs(60))
+            .is_none());
+    }
+
     fn envelope(server: &str, text: &str, is_private: bool) -> EventEnvelope {
         EventEnvelope {
             server: server.into(),
@@ -2675,6 +2752,7 @@ mod tests {
             export_dir: std::env::temp_dir()
                 .join(format!("jeeves-lifecycle-test-{}", uuid::Uuid::new_v4())),
             senders: Arc::new(Mutex::new(HashMap::new())),
+            event_drops: Arc::default(),
         };
         publish_commands(&base, &[]);
         (base, rx)
@@ -2687,6 +2765,8 @@ mod tests {
             std::env::temp_dir().join(format!("jeeves-module-switch-{}.db", uuid::Uuid::new_v4()));
         base.db = DbHandle::open(path.to_str().unwrap()).unwrap();
         let worker = Worker {
+            on_message: true,
+            on_event: true,
             name: "dice".into(),
             commands: vec![],
             settings: vec![],
@@ -2753,6 +2833,8 @@ mod tests {
     fn career_switch_preserves_fishing_and_is_network_scoped() {
         let (base, _actions) = lifecycle_test_base();
         let worker = |name: &str| Worker {
+            on_message: true,
+            on_event: true,
             name: name.into(),
             commands: vec![],
             settings: vec![],
@@ -6459,11 +6541,14 @@ mod tests {
             local_rules: LocalRules::default(),
             export_dir: std::env::temp_dir(),
             senders: Arc::new(Mutex::new(HashMap::new())),
+            event_drops: Arc::default(),
         };
         let (weather_tx, weather_rx) = std::sync::mpsc::sync_channel(1);
         let (history_tx, history_rx) = std::sync::mpsc::sync_channel(1);
         let workers = vec![
             Worker {
+                on_message: true,
+                on_event: true,
                 join_events: false,
                 action_events: false,
                 name: "weather".into(),
@@ -6474,6 +6559,8 @@ mod tests {
                 tx: weather_tx,
             },
             Worker {
+                on_message: true,
+                on_event: true,
                 join_events: false,
                 action_events: false,
                 name: "history".into(),
@@ -6484,6 +6571,28 @@ mod tests {
                 tx: history_tx,
             },
         ];
+
+        let mut workers = workers;
+        workers[0].on_event = false;
+        let raw = EventEnvelope {
+            server: "net".into(),
+            event: Event::Raw {
+                command: "NOTICE".into(),
+                args: Vec::new(),
+            },
+        };
+        for _ in 0..128 {
+            dispatch(&workers[..1], &base, &raw);
+        }
+        assert!(
+            weather_rx.try_recv().is_err(),
+            "unused startup events never fill the message queue"
+        );
+        dispatch(&workers[1..], &base, &raw);
+        assert!(
+            matches!(history_rx.recv().unwrap(), WorkerMsg::Event(event) if matches!(event.event, Event::Raw { .. })),
+            "modules exporting on_event still receive raw events"
+        );
 
         dispatch(&workers, &base, &envelope("net", "!w New York", false));
         let WorkerMsg::Event(weather) = weather_rx.recv().unwrap() else {
@@ -6576,9 +6685,12 @@ mod tests {
             local_rules: LocalRules::default(),
             export_dir: std::env::temp_dir(),
             senders: Arc::new(Mutex::new(HashMap::new())),
+            event_drops: Arc::default(),
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(2);
         let workers = vec![Worker {
+            on_message: true,
+            on_event: true,
             join_events: false,
             action_events: false,
             name: "weather".into(),
@@ -6658,6 +6770,8 @@ mod tests {
         )]);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let workers = vec![Worker {
+            on_message: true,
+            on_event: true,
             join_events: false,
             action_events: false,
             name: "hunt".into(),

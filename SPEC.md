@@ -348,8 +348,11 @@ logged in. Nicks that have never been account-backed still resolve by nick alone
 Any `*.wasm` file in the `modules/` directory (relative to the bot's working directory) is loaded
 automatically at startup. Modules are sandboxed WASM plugins run via the **extism** host SDK; they
 may be written in any language with an extism PDK (Rust is used for the bundled `admin` module).
-Each module has a bounded worker thread and a 20-second guest execution deadline. Host functions
-enforce the operator-owned policy in `module-capabilities.toml`; unknown modules receive only
+Each module has a bounded worker thread and a 20-second guest execution deadline. Events only
+enter a worker queue when the module exports the matching hook. Worker queue drops remain errors,
+aggregated by module and reported at most once every 30 seconds; pending counts flush on subsequent
+event dispatch. Host functions enforce the operator-owned policy in `module-capabilities.toml`;
+unknown modules receive only
 `log`, `theme`, `now`, and namespaced setting reads.
 
 ### Guest exports (a module implements any subset)
