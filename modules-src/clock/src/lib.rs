@@ -5,6 +5,7 @@
 //! - `!time #channel` / `!time here` — everyone present with a saved location, grouped by clock.
 //! - `!time 3pm PST in London` — convert a clock time between zones, places, or people.
 //! - `!time format 12|24` — your preferred clock style (stored per profile).
+//! - `!time discord|gregorian` — your preferred calendar (stored per profile).
 //! - `!until <date|event|weekday> [time]` — countdowns in your own timezone.
 //!
 //! Timezone rules stay host-side (`local_time`) so the WASM always sees current IANA data.
@@ -80,9 +81,9 @@ pub fn commands(_: String) -> FnResult<String> {
                 aliases: vec!["clock".into()],
                 description: "Local time for you, people, places, or zones (commas for several); \
                               #channel for everyone here; convert with !time 3pm PST in London; \
-                              !time format 12|24."
+                              !time format 12|24; !time discord|gregorian."
                     .into(),
-                usage: "!time [who/where, …] | !time #channel | !time <clock> [from] in <to> | !time format 12|24".into(),
+                usage: "!time [who/where, …] | !time #channel | !time <clock> [from] in <to> | !time format 12|24 | !time discord|gregorian".into(),
                 ..Default::default()
             },
             CommandSpec {
@@ -230,21 +231,20 @@ fn geo_label(g: &GeoResult) -> String {
 
 // ── clock style preference ──────────────────────────────────────────────────
 
-fn format_key(server: &str, profile_id: &str) -> String {
-    format!("format:{}:{}", encode(server), encode(profile_id))
+fn preference_key(kind: &str, server: &str, profile_id: &str) -> String {
+    format!("{kind}:{}:{}", encode(server), encode(profile_id))
 }
 
-/// True when the caller prefers a 24-hour clock.
-fn prefers_24h(server: &str, profile_id: &str) -> Result<bool, Error> {
+fn read_preference(kind: &str, server: &str, profile_id: &str) -> Result<String, Error> {
     if profile_id.is_empty() {
-        return Ok(false);
+        return Ok(String::new());
     }
     let raw = unsafe {
         kv_get(serde_json::to_string(&KvGet {
-            key: format_key(server, profile_id),
+            key: preference_key(kind, server, profile_id),
         })?)?
     };
-    Ok(raw.trim() == "24")
+    Ok(raw)
 }
 
 fn clock_text(hour: u32, minute: u32, twenty_four: bool) -> String {
@@ -400,6 +400,7 @@ struct Ctx<'a> {
     caller: &'a str,
     msg: &'a MessagePayload,
     twenty_four: bool,
+    discordian: bool,
 }
 
 #[plugin_fn]
@@ -430,12 +431,19 @@ pub fn on_message(input: String) -> FnResult<()> {
             &msg.display
         },
         msg: &msg,
-        twenty_four: prefers_24h(&env.server, &msg.user_id)?,
+        twenty_four: read_preference("format", &env.server, &msg.user_id)?.trim() == "24",
+        discordian: command == "!time"
+            && read_preference("calendar", &env.server, &msg.user_id)?.trim() == "discord",
     };
     if command == "!until" {
         return Ok(until(&ctx, arg)?);
     }
     let lower = arg.to_ascii_lowercase();
+    match lower.as_str() {
+        "discord" => return Ok(set_calendar(&ctx, "discord", "Discordian")?),
+        "gregorian" => return Ok(set_calendar(&ctx, "gregorian", "Gregorian")?),
+        _ => {}
+    }
     if let Some(style) = lower.strip_prefix("format") {
         return Ok(set_format(&ctx, style.trim())?);
     }
@@ -482,26 +490,90 @@ fn single(ctx: &Ctx, target: &str) -> Result<(), Error> {
         .map(|(key, value)| (*key, value.as_str()))
         .collect::<Vec<_>>();
     all.push(("target", &label));
-    let (key, default) = match place {
-        Place::Own { .. } => (
-            "own_time",
-            "Your local time is {time} on {weekday}, {date} ({zone}, UTC{offset}), {user}.",
-        ),
-        Place::Person { .. } => (
-            "user_time",
-            "{target}'s local time is {time} on {weekday}, {date} ({zone}, UTC{offset}).",
-        ),
-        Place::Location { .. } => (
-            "location_time",
-            "The local time in {target} is {time} on {weekday}, {date} ({zone}, UTC{offset}).",
-        ),
-        Place::Zone { .. } => (
-            "zone_time",
-            "It's {time} on {weekday}, {date} in {target} ({zone}, UTC{offset}).",
-        ),
+    let discordian_date;
+    let (key, default) = if ctx.discordian {
+        discordian_date = discordian_date_text(&local)?;
+        all.push(("discordian_date", &discordian_date));
+        match place {
+            Place::Own { .. } => (
+                "clock.discordian_own_time",
+                "Your local time is {time} on {discordian_date}.",
+            ),
+            Place::Person { .. } => (
+                "clock.discordian_user_time",
+                "{target}'s local time is {time} on {discordian_date}.",
+            ),
+            Place::Location { .. } => (
+                "clock.discordian_location_time",
+                "The local time in {target} is {time} on {discordian_date}.",
+            ),
+            Place::Zone { .. } => (
+                "clock.discordian_zone_time",
+                "It's {time} on {discordian_date} in {target}.",
+            ),
+        }
+    } else {
+        match place {
+            Place::Own { .. } => (
+                "own_time",
+                "Your local time is {time} on {weekday}, {date} ({zone}, UTC{offset}), {user}.",
+            ),
+            Place::Person { .. } => (
+                "user_time",
+                "{target}'s local time is {time} on {weekday}, {date} ({zone}, UTC{offset}).",
+            ),
+            Place::Location { .. } => (
+                "location_time",
+                "The local time in {target} is {time} on {weekday}, {date} ({zone}, UTC{offset}).",
+            ),
+            Place::Zone { .. } => (
+                "zone_time",
+                "It's {time} on {weekday}, {date} in {target} ({zone}, UTC{offset}).",
+            ),
+        }
     };
     say(ctx, key, default, &all)?;
     award(ctx)
+}
+
+fn discordian_date(local: &LocalTimeResult) -> when::DiscordianDate {
+    when::discordian_date(Date {
+        year: local.year,
+        month: local.month,
+        day: local.day,
+    })
+}
+
+fn discordian_date_text(local: &LocalTimeResult) -> Result<String, Error> {
+    let date = discordian_date(local);
+    let year = date.year.to_string();
+    match date.day {
+        Some((weekday, day, season)) => themed(
+            "clock.discordian_date",
+            &["{weekday}, the {day} day of {season} in the YOLD {year}"],
+            &[
+                ("weekday", weekday),
+                ("day", &day),
+                ("season", season),
+                ("year", &year),
+            ],
+        ),
+        None => themed(
+            "clock.discordian_leap_day",
+            &["St. Tib's Day in the YOLD {year}"],
+            &[("year", &year)],
+        ),
+    }
+}
+
+fn summary_weekday(ctx: &Ctx, local: &LocalTimeResult) -> Result<String, Error> {
+    if !ctx.discordian {
+        return Ok(short_weekday(&local.weekday));
+    }
+    match discordian_date(local).day {
+        Some((weekday, _, _)) => Ok(weekday.into()),
+        None => themed("clock.discordian_leap_day_short", &["St. Tib's Day"], &[]),
+    }
 }
 
 fn several(ctx: &Ctx, targets: &[&str]) -> Result<(), Error> {
@@ -514,7 +586,7 @@ fn several(ctx: &Ctx, targets: &[&str]) -> Result<(), Error> {
                     "{} {} {}",
                     place.label(),
                     clock_text(local.hour_24, local.minute, ctx.twenty_four),
-                    short_weekday(&local.weekday)
+                    summary_weekday(ctx, &local)?
                 ),
                 None => format!("{target} ?"),
             },
@@ -592,7 +664,6 @@ fn convert(ctx: &Ctx, hour: u32, minute: u32, rest: &str) -> Result<(), Error> {
     let Some(to) = get_local_time_at(target.zone(), from.unix_seconds)? else {
         return unavailable();
     };
-    let day_note = |local: &LocalTimeResult| short_weekday(&local.weekday);
     say(
         ctx,
         "clock.convert",
@@ -603,14 +674,14 @@ fn convert(ctx: &Ctx, hour: u32, minute: u32, rest: &str) -> Result<(), Error> {
                 &clock_text(from.hour_24, from.minute, ctx.twenty_four),
             ),
             ("from_zone", &from.abbreviation),
-            ("from_day", &day_note(&from)),
+            ("from_day", &summary_weekday(ctx, &from)?),
             ("from", &source.label()),
             (
                 "to_time",
                 &clock_text(to.hour_24, to.minute, ctx.twenty_four),
             ),
             ("to_zone", &to.abbreviation),
-            ("to_day", &day_note(&to)),
+            ("to_day", &summary_weekday(ctx, &to)?),
             ("to", &target.label()),
         ],
     )?;
@@ -630,6 +701,35 @@ fn set_format(ctx: &Ctx, style: &str) -> Result<(), Error> {
             )
         }
     };
+    set_preference(
+        ctx,
+        "format",
+        value,
+        "clock.format_set",
+        "Very good, {user}: {style}-hour clocks from now on.",
+        &[("style", value)],
+    )
+}
+
+fn set_calendar(ctx: &Ctx, value: &str, label: &str) -> Result<(), Error> {
+    set_preference(
+        ctx,
+        "calendar",
+        value,
+        "clock.calendar_set",
+        "Very good, {user}: I'll use the {calendar} calendar for !time.",
+        &[("calendar", label)],
+    )
+}
+
+fn set_preference(
+    ctx: &Ctx,
+    kind: &str,
+    value: &str,
+    theme: &str,
+    default: &str,
+    vars: &[(&str, &str)],
+) -> Result<(), Error> {
     if ctx.msg.user_id.is_empty() {
         return say(
             ctx,
@@ -640,16 +740,11 @@ fn set_format(ctx: &Ctx, style: &str) -> Result<(), Error> {
     }
     unsafe {
         kv_set(serde_json::to_string(&KvSet {
-            key: format_key(ctx.server, &ctx.msg.user_id),
+            key: preference_key(kind, ctx.server, &ctx.msg.user_id),
             value: value.into(),
         })?)?
     };
-    say(
-        ctx,
-        "clock.format_set",
-        "Very good, {user}: {style}-hour clocks from now on.",
-        &[("style", value)],
-    )
+    say(ctx, theme, default, vars)
 }
 
 /// A local (year, month, day, hour, minute), so clock groups sort by what they read.
@@ -695,7 +790,7 @@ fn channel_clocks(ctx: &Ctx, channel: &str) -> Result<(), Error> {
             let label = format!(
                 "{} {}",
                 clock_text(local.hour_24, local.minute, ctx.twenty_four),
-                short_weekday(&local.weekday)
+                summary_weekday(ctx, &local)?
             );
             clocks
                 .entry(key)
@@ -840,29 +935,42 @@ fn until(ctx: &Ctx, arg: &str) -> Result<(), Error> {
     award(ctx)
 }
 
-// ── data lifecycle (the clock-style preference) ─────────────────────────────
+// ── data lifecycle (clock preferences) ─────────────────────────────
 
-fn lifecycle_keys(request: &ModuleDataRequest) -> Vec<String> {
+fn lifecycle_keys(request: &ModuleDataRequest, kind: &str) -> Vec<String> {
     std::iter::once(request.subject.profile_id.as_str())
         .chain(request.aliases.iter().map(String::as_str))
-        .map(|identity| format_key(&request.subject.server, identity))
+        .map(|identity| preference_key(kind, &request.subject.server, identity))
         .collect()
 }
 
 #[plugin_fn]
 pub fn data_export(input: String) -> FnResult<String> {
     let request: ModuleDataRequest = serde_json::from_str(&input)?;
-    let keys = lifecycle_keys(&request);
-    let preference = request
-        .entries
-        .iter()
-        .find(|entry| keys.contains(&entry.key))
-        .map(|entry| entry.value.clone());
+    let mut data = serde_json::Map::new();
+    for (kind, field, allowed) in [
+        ("format", "clock_format", ["12", "24"]),
+        ("calendar", "calendar", ["discord", "gregorian"]),
+    ] {
+        let keys = lifecycle_keys(&request, kind);
+        for entry in request
+            .entries
+            .iter()
+            .filter(|entry| keys.contains(&entry.key))
+        {
+            if !allowed.contains(&entry.value.as_str()) {
+                return Err(Error::msg(format!("invalid {kind} preference")).into());
+            }
+            data.entry(field)
+                .or_insert_with(|| serde_json::json!(entry.value));
+        }
+    }
     Ok(serde_json::to_string(&ModuleDataResponse {
         version: DATA_LIFECYCLE_VERSION,
-        data: match preference {
-            Some(value) => serde_json::json!({ "clock_format": value }),
-            None => serde_json::Value::Null,
+        data: if data.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::Object(data)
         },
     })?)
 }
@@ -870,7 +978,8 @@ pub fn data_export(input: String) -> FnResult<String> {
 #[plugin_fn]
 pub fn data_delete(input: String) -> FnResult<String> {
     let request: ModuleDataRequest = serde_json::from_str(&input)?;
-    let keys = lifecycle_keys(&request);
+    let mut keys = lifecycle_keys(&request, "format");
+    keys.extend(lifecycle_keys(&request, "calendar"));
     Ok(serde_json::to_string(&ModuleDataDeletePlan {
         version: DATA_LIFECYCLE_VERSION,
         mutations: request

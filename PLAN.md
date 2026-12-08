@@ -1087,6 +1087,8 @@ release WASM builds, and a fresh-database load of all 21 module workers pass.
       no highlights, counts people without a timezone), `!time 3pm PST in London`, zone names and
       offsets as places, a per-profile `!time format 12|24`, and `!until <date|event|weekday>`
       countdowns in the caller's timezone.
+- [x] **clock** supports per-profile Gregorian and Discordian calendars via `!time gregorian`
+      and `!time discord`, including St. Tib's Day on February 29.
 - [x] **weather** reports wind direction and notable gusts, UV when high in daylight, and names
       the geocoded place actually found; new `!forecast` (`!fc`) three-day line with sunrise and
       sunset; per-profile `!weather units metric|imperial|both` (default both); `!weather daily

@@ -736,7 +736,9 @@ IANA timezones are converted host-side with current daylight-saving rules, and r
 disclose a user's exact saved location. `!time a, b, c` answers several at once; `!time #channel`
 (or `here`) groups the channel's current members by local time using their saved timezones
 without highlighting them; `!time 3pm PST in London` converts a wall time; `!time format 12|24`
-is a per-profile preference. `!until` (`!countdown`) counts down to a date, weekday, or named
+is a per-profile preference. `!time discord` and `!time gregorian` set the caller's calendar
+preference for `!time`, with Gregorian as the default. Single lookups show the full local
+date and compact replies show the local weekday. `!until` (`!countdown`) counts down to a date, weekday, or named
 event (christmas, new year, halloween…) in the caller's timezone, or UTC with a note.
 
 `weather.wasm` provides `!weather` (`!w`) and `!forecast` (`!fc`) for the caller, a nickname's

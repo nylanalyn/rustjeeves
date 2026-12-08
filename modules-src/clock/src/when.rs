@@ -35,6 +35,62 @@ pub fn civil_from_days(days: i64) -> Date {
     Date { year, month, day }
 }
 
+pub struct DiscordianDate {
+    pub year: i64,
+    // St. Tib's Day falls outside the weekday and season cycles.
+    pub day: Option<(&'static str, String, &'static str)>,
+}
+
+pub fn discordian_date(date: Date) -> DiscordianDate {
+    const WEEKDAYS: [&str; 5] = [
+        "Sweetmorn",
+        "Boomtime",
+        "Pungenday",
+        "Prickle-Prickle",
+        "Setting Orange",
+    ];
+    const SEASONS: [&str; 5] = [
+        "Chaos",
+        "Discord",
+        "Confusion",
+        "Bureaucracy",
+        "The Aftermath",
+    ];
+
+    let year = i64::from(date.year) + 1166;
+    if date.month == 2 && date.day == 29 {
+        return DiscordianDate { year, day: None };
+    }
+    let jan1 = days_from_civil(Date {
+        year: date.year,
+        month: 1,
+        day: 1,
+    });
+    let march1 = days_from_civil(Date {
+        year: date.year,
+        month: 3,
+        day: 1,
+    });
+    let ordinal =
+        (days_from_civil(date) - jan1 - i64::from(date.month > 2 && march1 - jan1 == 60)) as usize;
+    let day = ordinal % 73 + 1;
+    let suffix = match (day % 100, day % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    DiscordianDate {
+        year,
+        day: Some((
+            WEEKDAYS[ordinal % 5],
+            format!("{day}{suffix}"),
+            SEASONS[ordinal / 73],
+        )),
+    }
+}
+
 pub fn add_days(date: Date, days: i64) -> Date {
     civil_from_days(days_from_civil(date) + days)
 }
@@ -420,6 +476,33 @@ pub fn describe_duration(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discordian_dates_skip_leap_day_in_the_regular_cycle() {
+        let aftermath = discordian_date(date(2026, 12, 8));
+        assert_eq!(aftermath.year, 3192);
+        assert_eq!(
+            aftermath.day,
+            Some(("Boomtime", "50th".into(), "The Aftermath"))
+        );
+        assert_eq!(discordian_date(date(2024, 2, 29)).day, None);
+        assert_eq!(
+            discordian_date(date(2024, 2, 28)).day,
+            Some(("Prickle-Prickle", "59th".into(), "Chaos"))
+        );
+        assert_eq!(
+            discordian_date(date(2024, 3, 1)).day,
+            discordian_date(date(2026, 3, 1)).day
+        );
+        assert_eq!(
+            discordian_date(date(2100, 3, 1)).day,
+            Some(("Setting Orange", "60th".into(), "Chaos"))
+        );
+        assert_eq!(
+            discordian_date(date(2026, 3, 15)).day,
+            Some(("Prickle-Prickle", "1st".into(), "Discord"))
+        );
+    }
 
     fn date(year: i32, month: u32, day: u32) -> Date {
         Date { year, month, day }
