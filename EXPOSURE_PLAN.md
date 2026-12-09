@@ -354,3 +354,11 @@ Workspace and all 37 standalone modules passed formatting and clippy with warnin
 `./test-all.sh` and `./build-modules.sh` passed. With the complete local WASM artifact set
 installed, the workspace integration suite passed again: 277 tests passed, four live-network
 tests ignored. Artifacts remain Git-ignored; no bot was started or server deployment changed.
+
+## Automatic progression — 2026-12-08
+
+Completed snaps now buy exactly one affordable next camera after crediting the photo.
+A separate themed line reports the camera, cost, and remaining cash; cycle rollovers also
+announce the MYTHIC ZONE. Manual buying remains available. Early or duplicate snaps cannot
+buy upgrades. The camera used to value the finished photo remains its assignment snapshot.
+This supersedes the earlier requirement for exclusively explicit camera purchases.

@@ -388,6 +388,16 @@ fn purchase(c: &mut Career) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// Resolve one photo and at most one affordable upgrade as a single domain-state write.
+fn settle_photo(c: &mut Career, amount: u64, id: u16, mythical: bool) -> FnResult<Option<u64>> {
+    credit(c, amount, id, mythical)?;
+    c.assignment = None;
+    let Some(price) = next_price(c.tier) else {
+        return Ok(None);
+    };
+    Ok(purchase(c)?.then_some(price))
+}
+
 #[plugin_fn]
 pub fn on_message(input: String) -> FnResult<()> {
     let env: EventEnvelope = serde_json::from_str(&input)?;
@@ -447,7 +457,7 @@ pub fn on_message(input: String) -> FnResult<()> {
         _ => false,
     };
     if !valid || sub == "help" {
-        return say(server, msg, "help", "Exposure: !hide → wait at least 1h (better rare odds up to 24h) → !snap → !exposure buy. First assignment pays immediately. !exposure stats | camera | shop | album [page] | top. Purchases upgrade the next assignment. All encounters are fictional; dollars are game points.", &[]);
+        return say(server, msg, "help", "Exposure: !hide → wait at least 1h (better rare odds up to 24h) → !snap → automatic camera upgrades on completed snaps (one per snap). !exposure buy is also available. First assignment pays immediately. !exposure stats | camera | shop | album [page] | top. Purchases upgrade the next assignment. All encounters are fictional; dollars are game points.", &[]);
     }
     let mut c = load(server, &msg.user_id)?;
     flush_award(server, msg, &mut c)?;
@@ -484,10 +494,16 @@ pub fn on_message(input: String) -> FnResult<()> {
             let Some(a) = c.assignment.as_ref() else { return say(server, msg, "no_assignment", "You have no assignment, {honorific}. Use !hide to begin.", &[]); };
             if a.remaining(now, minimum) > 0 { return say(server, msg, "too_early", "Remain inconspicuous, {honorific}. Your photograph is ready in {seconds} seconds.", &[("seconds", &a.remaining(now, minimum).to_string())]); }
             let photo = content::roll(&mut Entropy::default(), a.tier, now.saturating_sub(a.started_at()))?;
-            credit(&mut c, photo.value, photo.id, photo.rarity == 6)?;
-            c.assignment = None;
-            commit(server, msg, &mut c, now, 1, 0, u64::from(photo.rarity == 6))?;
-            photo.announce(server, msg)
+            let upgrade = settle_photo(&mut c, photo.value, photo.id, photo.rarity == 6)?;
+            commit(server, msg, &mut c, now, 1, u64::from(upgrade.is_some()), u64::from(photo.rarity == 6))?;
+            photo.announce(server, msg)?;
+            if let Some(price) = upgrade {
+                say(server, msg, "auto_upgrade", "You finally have the money for {camera}, {honorific}! You purchase it for ${price}. Balance: ${balance}. It applies to your next assignment.", &[("camera", &camera(c.tier)), ("price", &price.to_string()), ("balance", &c.balance.to_string())])?;
+                if c.tier % 7 == 0 {
+                    say(server, msg, "auto_mythic_zone", "You have entered the MYTHIC ZONE, {honorific}. Your {camera} is stronger than the previous cycle's top camera. The crack is now beyond human comprehension.", &[("camera", &camera(c.tier))])?;
+                }
+            }
+            Ok(())
         }
         "buy" => {
             let Some(price) = next_price(c.tier) else { return say(server, msg, "limit", "Your camera exceeds the accounting department's comprehension, {honorific}.", &[]); };
@@ -498,7 +514,7 @@ pub fn on_message(input: String) -> FnResult<()> {
         }
         "shop" => {
             let Some(price) = next_price(c.tier) else { return say(server, msg, "limit", "Your camera exceeds the accounting department's comprehension, {honorific}.", &[]); };
-            say(server, msg, "shop", "Next: {camera} for ${price}. Balance ${balance}. Use !exposure buy, {honorific}. Equipment is permanent; there are no repair bills.", &[("camera", &camera(c.tier + 1)), ("price", &price.to_string()), ("balance", &c.balance.to_string())])
+            say(server, msg, "shop", "Next: {camera} for ${price}. Balance ${balance}. Your next completed !snap buys one affordable upgrade automatically; !exposure buy also works, {honorific}. Equipment is permanent; there are no repair bills.", &[("camera", &camera(c.tier + 1)), ("price", &price.to_string()), ("balance", &c.balance.to_string())])
         }
         "album" => {
             let page = args.first().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
@@ -607,6 +623,43 @@ pub fn achievement_backfill(input: String) -> FnResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snap_buys_only_one_camera_after_crediting_photo() {
+        let mut c = Career {
+            version: 1,
+            balance: 425,
+            earned: 425,
+            ..Career::default()
+        };
+        assert_eq!(settle_photo(&mut c, 75, 0, false).unwrap(), Some(500));
+        assert_eq!((c.tier, c.balance, c.earned, c.photos), (1, 0, 500, 1));
+        c.balance = 2_000_000;
+        c.earned = 2_000_000;
+        assert_eq!(settle_photo(&mut c, 0, 1, false).unwrap(), Some(2500));
+        assert_eq!(c.tier, 2);
+        assert_eq!(c.balance, 1_997_500);
+        assert_eq!(c.earned, 2_000_000);
+    }
+    #[test]
+    fn automatic_purchase_handles_poor_cycle_and_final_tiers() {
+        let mut c = Career {
+            version: 1,
+            ..Career::default()
+        };
+        assert_eq!(settle_photo(&mut c, 100, 1, false).unwrap(), None);
+        assert_eq!(c.tier, 0);
+        c.tier = 6;
+        c.balance = 750_000;
+        c.earned = 750_000;
+        assert_eq!(settle_photo(&mut c, 0, 1, false).unwrap(), Some(750_000));
+        assert_eq!(c.tier, 7);
+        assert!(scale(7) > scale(6));
+        c.tier = MAX_TIER;
+        assert_eq!(settle_photo(&mut c, 100, 1, false).unwrap(), None);
+        assert_eq!(c.tier, MAX_TIER);
+        assert_eq!(c.balance, 100);
+    }
+
     #[test]
     fn ordinary_hide_has_no_award_but_successful_operations_do() {
         let mut pending = PendingAward {

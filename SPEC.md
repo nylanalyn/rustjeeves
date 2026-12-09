@@ -508,7 +508,11 @@ There are no spontaneous ready messages or scheduled notifications. `!exposure s
 The minimum wait (`minimum_wait_seconds`) and successful-write cooldown are scoped module settings.
 
 Tabloid dollars belong only to Exposure. Lifetime earnings are separate from spendable cash.
-Camera purchases are sequential, permanent, and apply to the next assignment. After the seventh
+Camera purchases are sequential, permanent, and apply to the next assignment. Each completed
+`!snap` credits its sale and automatically purchases exactly one next camera if affordable,
+including when the balance could cover several upgrades. The sale, assignment consumption,
+and purchase commit together before achievements; a separate themed line reports the upgrade.
+Early or duplicate snaps do not purchase anything. Manual `!exposure buy` remains available. After the seventh
 camera, the next purchase starts the next cycle with a stronger Cracked Phone. Value multipliers
 rise with every tier; rarity improvements cap after the first ladder. Integer arithmetic is
 checked, with a representational guard at 10,000 camera cycles. There are no seasonal resets,

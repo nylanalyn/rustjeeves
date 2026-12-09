@@ -5,6 +5,11 @@ for conventions.
 
 ## Milestones
 
+- [x] **Exposure automatic camera upgrades.** Completed snaps spend the post-sale balance on
+      at most one next camera, with a themed purchase announcement and cycle rollover notice.
+      Manual buying remains available; the finished photograph retains its assignment camera.
+      Photo payout, consumed assignment, and upgrade share one persisted domain-state commit.
+
 - [x] **Reboot module queue spam.** Dispatch skips absent guest hooks, keeping raw IRC startup
       traffic out of message-only workers. Worker queue failures are aggregated by module and
       rate-limited to one error summary per 30 seconds, preserving event-loss visibility.
