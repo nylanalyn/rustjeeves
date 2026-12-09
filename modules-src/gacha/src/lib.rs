@@ -1500,6 +1500,9 @@ fn pull(
         return cannot_afford(msg, starting_balance);
     }
     if count > starting_balance / EGG_COST {
+        if count == 1 {
+            return cannot_afford(msg, starting_balance);
+        }
         return say(
             msg,
             "gacha.batch_cannot_afford",
