@@ -28,6 +28,7 @@ mod host {
         pub fn kv_set(input: String) -> String;
         pub fn kv_list(input: String) -> String;
         pub fn random_bytes(input: String) -> String;
+        pub fn game_highlight(input: String) -> String;
         pub fn game_participation(input: String) -> String;
     }
 }
@@ -283,6 +284,58 @@ pub fn participate_in(server: &str, channel: &str, profile_id: &str) -> Result<(
     #[cfg(not(target_arch = "wasm32"))]
     let _ = (server, channel, profile_id);
     Ok(())
+}
+
+/// Optional crossover knobs shared by the two participants; both must opt in per channel.
+pub fn crossover_settings() -> Vec<jeeves_abi::SettingSpec> {
+    use jeeves_abi::{SettingKind, SettingScope, SettingSpec};
+    let scopes = vec![
+        SettingScope::Global,
+        SettingScope::Network,
+        SettingScope::Channel,
+    ];
+    vec![
+        SettingSpec { key: "crossover_enabled".into(), description: "Share recent public game highlights with Fishing/Exposure in this channel; both modules must opt in.".into(), default: "false".into(), kind: SettingKind::Boolean, scopes: scopes.clone(), applies_immediately: true },
+        SettingSpec { key: "crossover_percent".into(), description: "Chance of a cosmetic crossover bonus after a successful result, if a real counterpart highlight is available.".into(), default: "2".into(), kind: SettingKind::Integer { min: 0, max: 100 }, scopes, applies_immediately: true },
+    ]
+}
+
+/// Publish a committed public result and optionally draw a real result from the other game.
+/// No KV is shared, no rewards are transferred, and the host enforces scope and opt-in.
+pub fn crossover(
+    server: &str,
+    channel: &str,
+    profile_id: &str,
+    name: &str,
+    content: jeeves_abi::GameHighlightContent,
+) -> Result<Option<jeeves_abi::GameHighlight>, Error> {
+    if profile_id.is_empty()
+        || !channel.starts_with('#')
+        || !setting_bool("crossover_enabled", server, Some(channel))?
+    {
+        return Ok(None);
+    }
+    let mut entropy = Entropy::default();
+    let sample = entropy.below(100)?
+        < setting_i64("crossover_percent", server, Some(channel), 2).clamp(0, 100) as u32;
+    let request = jeeves_abi::GameHighlightExchange {
+        server: server.into(),
+        channel: channel.into(),
+        highlight: jeeves_abi::GameHighlight {
+            profile_id: profile_id.into(),
+            display_name: name.chars().take(64).collect(),
+            content,
+        },
+        sample,
+    };
+    let raw = unsafe { host::game_highlight(serde_json::to_string(&request)?)? };
+    let candidates: Vec<jeeves_abi::GameHighlight> = serde_json::from_str(&raw)?;
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        candidates[entropy.below(candidates.len() as u32)? as usize].clone(),
+    ))
 }
 
 #[cfg(test)]

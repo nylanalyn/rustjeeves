@@ -226,6 +226,7 @@ pub fn settings(_: String) -> FnResult<String> {
         ],
         applies_immediately: true,
     })
+    .chain(jeeves_guest::crossover_settings())
     .collect();
     Ok(serde_json::to_string(&SettingsManifest {
         version: SETTINGS_MANIFEST_VERSION,
@@ -497,6 +498,13 @@ pub fn on_message(input: String) -> FnResult<()> {
             let upgrade = settle_photo(&mut c, photo.value, photo.id, photo.rarity == 6)?;
             commit(server, msg, &mut c, now, 1, u64::from(upgrade.is_some()), u64::from(photo.rarity == 6))?;
             photo.announce(server, msg)?;
+            if let Ok(content) = photo.highlight() {
+                if let Ok(Some(highlight)) = jeeves_guest::crossover(server, &msg.target, &msg.user_id, &msg.nick, content) {
+                    if let GameHighlightContent::Fish { name, weight } = highlight.content {
+                        say(server, msg, "crossover_fish", "Bonus photograph: local fish expert {expert} proudly displaying their {weight} lb {fish}. A genuine catch; the editorial standards remain fictional.", &[("expert", &no_highlight(&highlight.display_name)), ("weight", &format!("{weight:.2}")), ("fish", &name)])?;
+                    }
+                }
+            }
             if let Some(price) = upgrade {
                 say(server, msg, "auto_upgrade", "You finally have the money for {camera}, {honorific}! You purchase it for ${price}. Balance: ${balance}. It applies to your next assignment.", &[("camera", &camera(c.tier)), ("price", &price.to_string()), ("balance", &c.balance.to_string())])?;
                 if c.tier % 7 == 0 {

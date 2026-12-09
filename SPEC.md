@@ -532,6 +532,33 @@ equipment, balances, bounded discoveries, and an achievement outbox. Domain chan
 before awards; pending awards retry with a stable deduplication ID. State changes without stat increments
 skip awards; legacy empty pending awards clear safely on the next command. Pure lifecycle hooks handle
 export/deletion, and historical backfill uses absolute totals excluding pending award amounts.
+### Optional Fishing / Exposure crossover
+
+Both modules advertise `crossover_enabled` (boolean, default false) and `crossover_percent`
+(integer 0–100, default 2), with global/network/channel scopes. Enable the first setting in
+both modules for the intended channel through the existing module settings editor. No live
+setting is changed by this implementation. Rebuild/restart the host and build both modules
+before enabling: the new capability is provided by the host, not direct plugin-to-plugin calls.
+
+After a committed regular fishing catch, Fishing can share its actual species, weight, and
+angler. After a committed Exposure photograph, Exposure can share its actual description,
+headline, publication, and photographer. The optional `game_highlight` host capability exchanges
+only these public results. Neither module reads the other's KV, schema, inventory, or balance.
+Cameos are extra themed lines with no additional money, XP, discoveries, or achievements.
+
+A successful reel can also retrieve a newspaper containing an Exposure photograph; a completed
+snap can also photograph a local angler's real catch. The source participant's name is rendered
+without highlighting. Both games must be loaded, enabled in that channel, opted in, and not
+operator-paused. A missing/disabled counterpart or empty highlight pool yields ordinary gameplay.
+Exchange failures are cosmetic and do not roll back a catch, photo, reward, or camera purchase.
+
+The host holds highlights in memory for three hours, bounded to 32 per channel/source and 512
+across the entire bot. Sampling is isolated by network and canonical channel. Restarts clear the
+pool; this records future results rather than reconstructing old headlines from discoveries.
+Profile erasure removes their cached highlights; ignored profiles are excluded. Operator-pausing
+one module also clears its highlights. No cross-module personal history is persisted or added
+to lifecycle exports. The initial implementation only exchanges channel targets beginning with `#`.
+
 ### Commands and aliases
 
 Modules advertise canonical commands, descriptions, usage, and default aliases through the

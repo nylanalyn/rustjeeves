@@ -1738,3 +1738,39 @@ pub struct FetchedQuestion {
     pub correct: String,
     pub incorrect: Vec<String>,
 }
+
+/// Optional, cosmetic channel-local crossover. This is a public game result, not module KV.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GameHighlightContent {
+    Fish {
+        name: String,
+        weight: f64,
+    },
+    Photo {
+        description: String,
+        headline: String,
+        publication: String,
+    },
+}
+impl GameHighlightContent {
+    pub fn module(&self) -> &'static str {
+        match self {
+            Self::Fish { .. } => "fishing",
+            Self::Photo { .. } => "exposure",
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GameHighlight {
+    pub profile_id: String,
+    pub display_name: String,
+    pub content: GameHighlightContent,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameHighlightExchange {
+    pub server: String,
+    pub channel: String,
+    pub highlight: GameHighlight,
+    pub sample: bool,
+}

@@ -31,6 +31,7 @@ capabilities = [
 
 [fishing]
 capabilities = [
+    "game_highlight",
     "game_participation",
   "send_message", "theme", "kv_list", "kv_set", "now", "irc_casefold", "random_bytes",
   "profile_get", "award_stats",
@@ -204,4 +205,4 @@ capabilities = [
 ]
 
 [exposure]
-capabilities = ["send_message", "theme", "kv_get", "kv_set", "kv_list", "now", "setting_get", "random_bytes", "award_stats"]
+capabilities = ["game_highlight", "send_message", "theme", "kv_get", "kv_set", "kv_list", "now", "setting_get", "random_bytes", "award_stats"]

@@ -1109,6 +1109,41 @@ host_fn!(pub commands_list(ud: HostCtx; _input: String) -> String {
     Ok(serde_json::to_string(&info)?)
 });
 
+host_fn!(pub game_highlight(ud: HostCtx; input: String) -> String {
+    let ctx = ud.get()?;
+    let ctx = ctx.lock().unwrap();
+    ctx.require("game_highlight")?;
+    let mut req: jeeves_abi::GameHighlightExchange = serde_json::from_str(&input)?;
+    anyhow::ensure!(req.highlight.content.module() == ctx.module, "highlight source does not match module");
+    anyhow::ensure!(!req.server.is_empty() && req.server.len() <= 128 && !req.server.chars().any(char::is_control) && !req.channel.chars().any(char::is_control) && req.channel.starts_with('#') && req.channel.len() <= 200 && !req.highlight.profile_id.is_empty() && req.highlight.profile_id.len() <= 64, "invalid highlight scope/identity");
+    let valid = |text: &str, max: usize| !text.is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control);
+    anyhow::ensure!(valid(&req.highlight.display_name, 64), "invalid highlight display name");
+    match &req.highlight.content {
+        jeeves_abi::GameHighlightContent::Fish { name, weight } => anyhow::ensure!(valid(name, 120) && weight.is_finite() && *weight >= 0.0, "invalid catch highlight"),
+        jeeves_abi::GameHighlightContent::Photo { description, headline, publication } => anyhow::ensure!(valid(description, 200) && valid(headline, 160) && valid(publication, 80), "invalid photo highlight"),
+    }
+    let settings = ctx.settings.lock().unwrap();
+    let senders = ctx.senders.lock().unwrap();
+    let permitted = ["fishing", "exposure"].iter().all(|module| {
+        senders.contains_key(*module)
+            && super::operator_control::enabled(&ctx.db, module)
+            && settings.effective(module, "enabled", Some(&req.server), Some(&req.channel)).is_none_or(|v| v == "true")
+            && settings.effective(module, "crossover_enabled", Some(&req.server), Some(&req.channel)).is_some_and(|v| v == "true")
+    });
+    drop(senders); drop(settings);
+    if !permitted || ctx.db.profile_is_ignored_blocking(&req.server, &req.highlight.profile_id)? {
+        return Ok("[]".into());
+    }
+    req.channel = ctx.db.irc_casefold(&req.server, &req.channel);
+    let candidates = ctx.recent.exchange_highlight(&req.server, &req.channel, req.highlight, now_secs(), req.sample);
+    let mut allowed = Vec::new();
+    for candidate in candidates {
+        if !ctx.db.profile_is_ignored_blocking(&req.server, &candidate.profile_id)? { allowed.push(candidate); }
+        else { ctx.recent.purge(&req.server, &candidate.profile_id, &[]); }
+    }
+    Ok(serde_json::to_string(&allowed)?)
+});
+
 #[cfg(test)]
 mod tests {
     use super::{

@@ -553,6 +553,7 @@ fn settings_manifest() -> SettingsManifest {
                 scopes: vec![SettingScope::Global, SettingScope::Network],
                 applies_immediately: true,
             })
+            .chain(jeeves_guest::crossover_settings())
             .collect(),
     }
 }
@@ -2465,7 +2466,10 @@ mod tests {
     #[test]
     fn manifest_advertises_exactly_the_ranges_the_module_clamps_to() {
         let manifest = settings_manifest();
-        assert_eq!(manifest.settings.len(), SETTING_DEFS.len());
+        assert_eq!(
+            manifest.settings.len(),
+            SETTING_DEFS.len() + jeeves_guest::crossover_settings().len()
+        );
         for (spec, def) in manifest.settings.iter().zip(SETTING_DEFS) {
             assert_eq!(spec.key, def.key);
             let (min, max) = match spec.kind {

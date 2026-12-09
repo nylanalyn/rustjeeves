@@ -981,6 +981,13 @@ fn load_one(path: &Path, name: &str, base: &ModuleBase) -> Result<extism::Plugin
             ud.clone(),
             host_fns::recent_lines,
         )
+        .with_function(
+            "game_highlight",
+            [PTR],
+            [PTR],
+            ud.clone(),
+            host_fns::game_highlight,
+        )
         .with_function("kv_set", [PTR], [PTR], ud.clone(), host_fns::kv_set)
         .with_function(
             "setting_get",
@@ -2968,6 +2975,75 @@ mod tests {
                 Some(entry.value)
             );
         }
+        // Channel-only real highlights are opt-in on both sides and never read fishing KV.
+        for module in ["fishing", "exposure"] {
+            for (key, value) in [("crossover_enabled", "true"), ("crossover_percent", "100")] {
+                base.settings.lock().unwrap().set_override(
+                    module,
+                    key,
+                    jeeves_abi::SettingScope::Channel,
+                    "net",
+                    "#chan",
+                    Some(value.into()),
+                );
+            }
+        }
+        let catch = jeeves_abi::GameHighlight {
+            profile_id: profile.id.clone(),
+            display_name: "styx".into(),
+            content: jeeves_abi::GameHighlightContent::Fish {
+                name: "small frog".into(),
+                weight: 25.57,
+            },
+        };
+        base.recent
+            .exchange_highlight("net", "#chan", catch.clone(), now_secs(), false);
+        let snap_ready = || {
+            assert!(!send("!hide").is_empty());
+            let mut state: serde_json::Value =
+                serde_json::from_str(&base.db.kv_get_blocking("exposure", &key).unwrap().unwrap())
+                    .unwrap();
+            state["assignment"]["started"] = 0.into();
+            state["assignment"]["ready"] = 0.into();
+            base.db
+                .kv_set_blocking("exposure", &key, &state.to_string())
+                .unwrap();
+            send("!snap")
+        };
+        let output = snap_ready().replace('\u{200b}', "");
+        assert!(output.contains("local fish expert styx"), "{output}");
+        assert!(output.contains("25.57 lb small frog"), "{output}");
+        let published =
+            base.recent
+                .exchange_highlight("net", "#chan", catch.clone(), now_secs(), true);
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].profile_id, profile.id);
+        assert!(
+            matches!(&published[0].content, jeeves_abi::GameHighlightContent::Photo { description, headline, .. } if !description.is_empty() && !headline.is_empty())
+        );
+        base.settings.lock().unwrap().set_override(
+            "fishing",
+            "crossover_enabled",
+            jeeves_abi::SettingScope::Channel,
+            "net",
+            "#chan",
+            Some("false".into()),
+        );
+        assert!(!snap_ready().contains("Bonus photograph"));
+        base.settings.lock().unwrap().set_override(
+            "fishing",
+            "crossover_enabled",
+            jeeves_abi::SettingScope::Channel,
+            "net",
+            "#chan",
+            Some("true".into()),
+        );
+        operator_control::command(&base, workers, "fishing", Some(false)).unwrap();
+        // Even stale entries cannot appear while the source game is disabled.
+        base.recent
+            .exchange_highlight("net", "#chan", catch, now_secs(), false);
+        assert!(!snap_ready().contains("Bonus photograph"));
+        operator_control::command(&base, workers, "fishing", Some(true)).unwrap();
         base.settings.lock().unwrap().set_override(
             "exposure",
             "enabled",

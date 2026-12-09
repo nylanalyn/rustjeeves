@@ -291,6 +291,15 @@ pub(super) fn roll(entropy: &mut Entropy, tier: u32, elapsed: i64) -> Result<Pho
     })
 }
 impl Photo {
+    pub fn highlight(&self) -> Result<GameHighlightContent, Error> {
+        let (description, headline) = text(self.id)?;
+        Ok(GameHighlightContent::Photo {
+            description,
+            headline,
+            publication: PUBLICATIONS[self.publication].into(),
+        })
+    }
+
     pub fn announce(&self, server: &str, msg: &MessagePayload) -> FnResult<()> {
         let (photo, headline) = text(self.id)?;
         say(server, msg, "photo", "JEEVES MEDIA GROUP · FICTIONAL EXCLUSIVE — {headline}. You photograph {photo}. {rarity} · +${value} · Sold to {publication}. Use !hide for your next assignment, {honorific}.", &[("headline", &headline), ("photo", &photo), ("rarity", RARITIES[self.rarity]), ("value", &self.value.to_string()), ("publication", PUBLICATIONS[self.publication])])

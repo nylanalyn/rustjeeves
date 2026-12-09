@@ -362,3 +362,41 @@ A separate themed line reports the camera, cost, and remaining cash; cycle rollo
 announce the MYTHIC ZONE. Manual buying remains available. Early or duplicate snaps cannot
 buy upgrades. The camera used to value the finished photo remains its assignment snapshot.
 This supersedes the earlier requirement for exclusively explicit camera purchases.
+
+## Channel-only real crossover — 2026-12-08
+
+Implemented as an optional host-owned public highlight exchange, not shared game state.
+Both Fishing and Exposure must enable `crossover_enabled` in the same channel; each has
+`crossover_percent` (default 2). Regular fish catches publish actual species/weight/angler,
+and snaps publish actual photo/headline/publication/photographer, only after saving results.
+Cameos are bonus themed output lines with no rewards or progression changes. No counterpart,
+no opt-in, a disabled module, or an empty pool means the normal game continues unchanged.
+
+The pool is memory-only, expires after three hours, and is bounded to 32 highlights per
+channel/source and 512 globally. It is isolated by network/channel, purged on erasure and
+module pause, and excludes ignored profiles. Existing catch or photograph history is not
+retroactively imported. Rebuild the host and both modules together; the source capability
+is optional and module settings default off. This implementation has not been deployed.
+
+Validation: Fishing 79 native tests and Exposure 10 pass; workspace and both module clippy
+pass, both WASM builds pass, and a real WASM test renders a 25.57 lb small-frog highlight,
+publishes the resulting photo, and suppresses cameos with Fishing paused. Cache tests verify
+channel/network isolation, expiry, bounded storage, and profile/module purging. The unrelated
+pre-existing gacha integration test `eggs_grant_cosmetics_that_show_on_profiles_and_leaderboards`
+failed during the automatic-upgrade commit's full runs; the other tests and builds passed.
+
+Final crossover regression pass: 276 workspace tests passed, four live-network tests ignored,
+and the previously failing gacha test excluded. The updated real-WASM opt-out test also passed.
+Crossover changes remain disabled by default.
+
+## Gacha test failure resolved — 2026-12-08
+
+The full-run failure was not a sandbox restriction or unlimited brass. The batch-pull path
+returned “1 eggs cost 50 brass” for an unaffordable single egg, while the integration test
+recognized the established “An egg costs 50 brass” response. Single pulls now use the existing
+singular affordability reply; multi-egg requests retain the batch reply. The previously failing
+real-WASM integration test passes against the rebuilt gacha module. No economy rules changed.
+
+Final pre-commit verification after the gacha fix: workspace and all 37 standalone modules
+pass formatting, warning-free clippy, native tests, and WASM builds. The workspace suite now
+passes without excluding the gacha test; only the established live-network tests are ignored.

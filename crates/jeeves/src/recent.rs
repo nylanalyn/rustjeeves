@@ -7,7 +7,7 @@
 //! volatile: nothing is persisted, lines older than [`MAX_AGE_SECS`] are dropped, and data erasure
 //! purges a subject's lines immediately.
 
-use jeeves_abi::{RecentLine, RecentLinesRequest};
+use jeeves_abi::{GameHighlight, RecentLine, RecentLinesRequest};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -22,14 +22,76 @@ const MAX_TEXT_CHARS: usize = 500;
 
 pub type SharedRecentLines = Arc<RecentLines>;
 
+struct StoredHighlight {
+    server: String,
+    channel: String,
+    timestamp: i64,
+    highlight: GameHighlight,
+}
+
 #[derive(Default)]
 pub struct RecentLines {
     channels: Mutex<HashMap<(String, String), VecDeque<RecentLine>>>,
+    highlights: Mutex<VecDeque<StoredHighlight>>,
 }
 
 impl RecentLines {
     pub fn shared() -> SharedRecentLines {
         Arc::new(Self::default())
+    }
+
+    /// Volatile highlights: at most 512 globally, 32 per channel/source, expiring after three hours.
+    pub fn exchange_highlight(
+        &self,
+        server: &str,
+        channel: &str,
+        highlight: GameHighlight,
+        now: i64,
+        sample: bool,
+    ) -> Vec<GameHighlight> {
+        let source = highlight.content.module();
+        let mut entries = self.highlights.lock().unwrap();
+        entries.retain(|entry| now.saturating_sub(entry.timestamp) <= MAX_AGE_SECS);
+        let matching = |entry: &StoredHighlight| {
+            entry.server == server
+                && entry.channel == channel
+                && entry.highlight.content.module() == source
+        };
+        if entries.iter().filter(|entry| matching(entry)).count() >= 32 {
+            if let Some(index) = entries.iter().position(matching) {
+                entries.remove(index);
+            }
+        }
+        while entries.len() >= 512 {
+            entries.pop_front();
+        }
+        let result = if sample {
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry.server == server
+                        && entry.channel == channel
+                        && entry.highlight.content.module() != source
+                })
+                .map(|entry| entry.highlight.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        entries.push_back(StoredHighlight {
+            server: server.into(),
+            channel: channel.into(),
+            timestamp: now,
+            highlight,
+        });
+        result
+    }
+
+    pub fn purge_highlight_module(&self, module: &str) {
+        self.highlights
+            .lock()
+            .unwrap()
+            .retain(|entry| entry.highlight.content.module() != module);
     }
 
     /// Record one channel line. `channel` should already be the canonical spelling.
@@ -90,6 +152,10 @@ impl RecentLines {
 
     /// Erasure: drop every buffered line from this profile (by id, or by a legacy nick alias).
     pub fn purge(&self, server: &str, profile_id: &str, nicks: &[String]) {
+        self.highlights
+            .lock()
+            .unwrap()
+            .retain(|entry| entry.server != server || entry.highlight.profile_id != profile_id);
         let mut channels = self.channels.lock().unwrap();
         for ((line_server, _), lines) in channels.iter_mut() {
             if line_server != server {
@@ -108,6 +174,73 @@ impl RecentLines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fish(id: &str) -> GameHighlight {
+        GameHighlight {
+            profile_id: id.into(),
+            display_name: "styx".into(),
+            content: jeeves_abi::GameHighlightContent::Fish {
+                name: "small frog".into(),
+                weight: 25.57,
+            },
+        }
+    }
+    fn photo(id: &str) -> GameHighlight {
+        GameHighlight {
+            profile_id: id.into(),
+            display_name: "photographer".into(),
+            content: jeeves_abi::GameHighlightContent::Photo {
+                description:
+                    "Danny DeVito and Jack Black disputing ownership of a rotisserie chicken".into(),
+                headline: "POULTRY POWER STRUGGLE".into(),
+                publication: "The Daily Outrage".into(),
+            },
+        }
+    }
+    #[test]
+    fn highlights_are_channel_network_source_scoped_and_expire() {
+        let recent = RecentLines::default();
+        assert!(recent
+            .exchange_highlight("net", "#a", fish("f"), 100, true)
+            .is_empty());
+        assert!(recent
+            .exchange_highlight("other", "#a", photo("p"), 101, true)
+            .is_empty());
+        assert!(recent
+            .exchange_highlight("net", "#b", photo("p"), 101, true)
+            .is_empty());
+        let got = recent.exchange_highlight("net", "#a", photo("p"), 101, true);
+        assert_eq!(got, vec![fish("f")]);
+        assert_eq!(
+            recent.exchange_highlight("net", "#a", fish("f"), 102, true),
+            vec![photo("p")]
+        );
+        assert!(recent
+            .exchange_highlight("net", "#a", photo("p"), 103 + MAX_AGE_SECS, true)
+            .is_empty());
+    }
+    #[test]
+    fn highlight_buffers_are_bounded_and_privacy_purges_apply() {
+        let recent = RecentLines::default();
+        for _ in 0..100 {
+            recent.exchange_highlight("net", "#a", fish("f"), 100, false);
+        }
+        assert_eq!(recent.highlights.lock().unwrap().len(), 32);
+        recent.purge("net", "f", &[]);
+        assert!(recent
+            .exchange_highlight("net", "#a", photo("p"), 101, true)
+            .is_empty());
+        recent.purge_highlight_module("exposure");
+        assert!(recent.highlights.lock().unwrap().is_empty());
+        for n in 0..600 {
+            recent.exchange_highlight("net", &format!("#{n}"), fish("f"), 100, false);
+        }
+        assert_eq!(recent.highlights.lock().unwrap().len(), 512);
+        recent.purge("other", "f", &[]);
+        assert_eq!(recent.highlights.lock().unwrap().len(), 512);
+        recent.purge("net", "f", &[]);
+        assert!(recent.highlights.lock().unwrap().is_empty());
+    }
 
     fn line(user_id: &str, text: &str, timestamp: i64, is_command: bool) -> RecentLine {
         RecentLine {

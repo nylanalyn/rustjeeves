@@ -5,6 +5,22 @@ for conventions.
 
 ## Milestones
 
+- [x] **Gacha single-pull affordability reply.** Batch-pull validation now retains the singular
+      insufficient-funds response for one egg. The old integration failure was a response-text
+      regression (`1 eggs cost` versus `An egg costs`), not unlimited brass or a sandbox error.
+      Full unfiltered workspace/module tests, formatting, clippy, and all WASM builds pass.
+
+
+- [x] **Opt-in channel-only Fishing / Exposure cameos.** The host exchanges bounded, volatile
+      public highlights after successful domain-state commits. Fishing can retrieve real photo
+      newspapers; Exposure can photograph real catch highlights. Both modules must opt in and
+      be enabled; there are no cross-game rewards or private KV reads. Settings default off,
+      with a two-percent configurable cameo chance. Highlights expire after three hours and
+      respect erasure/ignore and module pauses. Native tests (Fishing 79, Exposure 10), cache
+      isolation/bounds/erasure tests, real WASM cameo/disabled-source integration, clippy, and
+      both WASM builds pass. Not deployed or enabled live.
+
+
 - [x] **Exposure automatic camera upgrades.** Completed snaps spend the post-sale balance on
       at most one next camera, with a themed purchase announcement and cycle rollover notice.
       Manual buying remains available; the finished photograph retains its assignment camera.

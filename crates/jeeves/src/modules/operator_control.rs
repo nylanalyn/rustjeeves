@@ -54,6 +54,9 @@ pub(super) fn command(
             &format!("{CONFIG_PREFIX}{module}"),
             Some(if selected { "enabled" } else { "disabled" }),
         )?;
+        if !selected {
+            base.recent.purge_highlight_module(module);
+        }
         base.log.info(
             "modules",
             format!(

@@ -726,7 +726,27 @@ pub(super) fn cmd_reel(ctx: &Ctx) -> Result<(), Error> {
     if danger_full_injury {
         increments.push(("danger_full_injuries", 1));
     }
-    ctx.award(increments)
+    ctx.award(increments)?;
+    if let Ok(Some(highlight)) = jeeves_guest::crossover(
+        ctx.server,
+        ctx.dest,
+        ctx.user_id,
+        ctx.nick,
+        jeeves_abi::GameHighlightContent::Fish {
+            name: fish.name.clone(),
+            weight,
+        },
+    ) {
+        if let jeeves_abi::GameHighlightContent::Photo {
+            description,
+            headline,
+            publication,
+        } = highlight.content
+        {
+            ctx.say("fishing.crossover_newspaper", &["You also fish up a newspaper from {publication}! {headline}: a photograph of {photo}, as photographed by {photographer}. It is surprisingly legible for something found underwater."], &[("publication", &publication), ("headline", &headline), ("photo", &description), ("photographer", &jeeves_guest::no_highlight(&highlight.display_name))])?;
+        }
+    }
+    Ok(())
 }
 
 fn weapon_drop_allowed(outcome: &danger::CatchOutcome) -> bool {
