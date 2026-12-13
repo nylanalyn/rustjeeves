@@ -1,5 +1,9 @@
 //! Stable local catalog. Procedural combinations are deliberately curated and nonsexual.
 use super::*;
+
+mod expansion;
+
+// Original tables: do not reorder or extend. Saved IDs and theme keys depend on them.
 const SUBJECTS: &[&str] = &[
     "Nicolas Cage",
     "Keanu Reeves",
@@ -159,10 +163,19 @@ pub(super) const HIDES: &[&str] = &[
     "You peer through a hole in a newspaper about declining press standards.",
     "You wait inside a giant novelty birthday cake.",
 ];
-pub(super) const CATALOG_SIZE: usize =
-    1 + SUBJECTS.len() * ACTIVITIES.len() + SPECIALS.len() + FAILURES.len();
-const SPECIAL_START: usize = 1 + SUBJECTS.len() * ACTIVITIES.len();
+const LEGACY_REGULAR: usize = SUBJECTS.len() * ACTIVITIES.len();
+const SPECIAL_START: usize = 1 + LEGACY_REGULAR;
 const FAILURE_START: usize = SPECIAL_START + SPECIALS.len();
+const EXPANSION_START: usize = FAILURE_START + FAILURES.len();
+const ALL_SUBJECTS: usize = SUBJECTS.len() + expansion::SUBJECTS.len();
+const NEW_ACTIVITIES_COUNT: usize = ALL_SUBJECTS * expansion::ACTIVITIES.len();
+const NEW_REGULAR: usize = NEW_ACTIVITIES_COUNT + expansion::SUBJECTS.len() * ACTIVITIES.len();
+const NEW_SPECIAL_START: usize = EXPANSION_START + NEW_REGULAR;
+const NEW_SPECIALS_PER_TIER: usize = expansion::SPECIALS[0].len();
+const NEW_FAILURE_START: usize =
+    NEW_SPECIAL_START + expansion::SPECIALS.len() * NEW_SPECIALS_PER_TIER;
+pub(super) const CATALOG_SIZE: usize = NEW_FAILURE_START + expansion::FAILURES.len();
+
 const RARITIES: [&str; 7] = [
     "Failed",
     "Common",
@@ -201,42 +214,104 @@ fn text(id: u16) -> Result<(String, String), Error> {
             themed("exposure.intro_headline", &["DRAINS OF FAME"], &[])?,
         ));
     }
-    if id < SPECIAL_START {
-        let index = id - 1;
-        let subject = SUBJECTS[index / ACTIVITIES.len()];
-        let activity = index % ACTIVITIES.len();
-        return Ok((
-            themed(
-                &format!("exposure.activity_{activity}"),
-                &[ACTIVITIES[activity].0],
-                &[("subject", subject)],
-            )?,
-            themed(
-                &format!("exposure.headline_{activity}"),
-                &[ACTIVITIES[activity].1],
-                &[],
-            )?,
-        ));
+    match id {
+        1..SPECIAL_START => {
+            let index = id - 1;
+            activity_text(SUBJECTS[index / ACTIVITIES.len()], index % ACTIVITIES.len())
+        }
+        SPECIAL_START..FAILURE_START => {
+            let index = id - SPECIAL_START;
+            scene_text("special", index, SPECIALS[index])
+        }
+        FAILURE_START..EXPANSION_START => {
+            let index = id - FAILURE_START;
+            scene_text("failure", index, FAILURES[index])
+        }
+        EXPANSION_START..NEW_SPECIAL_START => {
+            let index = id - EXPANSION_START;
+            if index < NEW_ACTIVITIES_COUNT {
+                let subject_index = index / expansion::ACTIVITIES.len();
+                let subject = if subject_index < SUBJECTS.len() {
+                    SUBJECTS[subject_index]
+                } else {
+                    expansion::SUBJECTS[subject_index - SUBJECTS.len()]
+                };
+                activity_text(
+                    subject,
+                    ACTIVITIES.len() + index % expansion::ACTIVITIES.len(),
+                )
+            } else {
+                let index = index - NEW_ACTIVITIES_COUNT;
+                activity_text(
+                    expansion::SUBJECTS[index / ACTIVITIES.len()],
+                    index % ACTIVITIES.len(),
+                )
+            }
+        }
+        NEW_SPECIAL_START..NEW_FAILURE_START => {
+            let index = id - NEW_SPECIAL_START;
+            scene_text(
+                "special",
+                SPECIALS.len() + index,
+                expansion::SPECIALS[index / NEW_SPECIALS_PER_TIER][index % NEW_SPECIALS_PER_TIER],
+            )
+        }
+        NEW_FAILURE_START..CATALOG_SIZE => {
+            let index = id - NEW_FAILURE_START;
+            scene_text(
+                "failure",
+                FAILURES.len() + index,
+                expansion::FAILURES[index],
+            )
+        }
+        _ => Err(Error::msg("unknown encounter")),
     }
-    let (key, index, row) = if id < FAILURE_START {
-        (
-            "special",
-            id - SPECIAL_START,
-            SPECIALS.get(id - SPECIAL_START),
-        )
+}
+
+fn activity_text(subject: &str, activity: usize) -> Result<(String, String), Error> {
+    let (description, headline) = if activity < ACTIVITIES.len() {
+        ACTIVITIES[activity]
     } else {
-        (
-            "failure",
-            id - FAILURE_START,
-            FAILURES.get(id - FAILURE_START),
-        )
+        expansion::ACTIVITIES[activity - ACTIVITIES.len()]
     };
-    let row = row.ok_or_else(|| Error::msg("unknown encounter"))?;
+    Ok((
+        themed(
+            &format!("exposure.activity_{activity}"),
+            &[description],
+            &[("subject", subject)],
+        )?,
+        themed(&format!("exposure.headline_{activity}"), &[headline], &[])?,
+    ))
+}
+
+fn scene_text(key: &str, index: usize, row: (&str, &str)) -> Result<(String, String), Error> {
     Ok((
         themed(&format!("exposure.{key}_{index}"), &[row.0], &[])?,
         themed(&format!("exposure.{key}_headline_{index}"), &[row.1], &[])?,
     ))
 }
+
+// Rarity is decided before drawing from its pool. The intro is never rolled.
+fn pool_size(rarity: usize) -> usize {
+    match rarity {
+        0 => FAILURES.len() + expansion::FAILURES.len(),
+        4..=6 => 2 + NEW_SPECIALS_PER_TIER,
+        _ => LEGACY_REGULAR + NEW_REGULAR,
+    }
+}
+
+fn encounter_id(rarity: usize, index: usize) -> u16 {
+    let id = match rarity {
+        0 if index < FAILURES.len() => FAILURE_START + index,
+        0 => NEW_FAILURE_START + index - FAILURES.len(),
+        4..=6 if index < 2 => SPECIAL_START + (rarity - 4) * 2 + index,
+        4..=6 => NEW_SPECIAL_START + (rarity - 4) * NEW_SPECIALS_PER_TIER + index - 2,
+        _ if index < LEGACY_REGULAR => 1 + index,
+        _ => EXPANSION_START + index - LEGACY_REGULAR,
+    };
+    id as u16
+}
+
 fn rarity(roll: u32, tier: u32, elapsed: i64) -> usize {
     // Retain the full catalog odds at 24h. Earlier rare outcomes are thinned
     // into common photographs, from 1/4 strength at 1h to full strength at 24h.
@@ -276,15 +351,11 @@ pub(super) struct Photo {
 }
 pub(super) fn roll(entropy: &mut Entropy, tier: u32, elapsed: i64) -> Result<Photo, Error> {
     let rarity = rarity(entropy.below(10000)?, tier, elapsed);
-    let id = match rarity {
-        0 => FAILURE_START + entropy.below(FAILURES.len() as u32)? as usize,
-        4..=6 => SPECIAL_START + (rarity - 4) * 2 + entropy.below(2)? as usize,
-        _ => 1 + entropy.below((SUBJECTS.len() * ACTIVITIES.len()) as u32)? as usize,
-    };
+    let id = encounter_id(rarity, entropy.below(pool_size(rarity) as u32)? as usize);
     let (low, high) = VALUES[rarity];
     let base = low + entropy.below(high - low + 1)?;
     Ok(Photo {
-        id: id as u16,
+        id,
         value: u64::from(base) * scale(tier),
         rarity,
         publication: entropy.below(PUBLICATIONS.len() as u32)? as usize,
@@ -305,9 +376,35 @@ impl Photo {
         say(server, msg, "photo", "JEEVES MEDIA GROUP · FICTIONAL EXCLUSIVE — {headline}. You photograph {photo}. {rarity} · +${value} · Sold to {publication}. Use !hide for your next assignment, {honorific}.", &[("headline", &headline), ("photo", &photo), ("rarity", RARITIES[self.rarity]), ("value", &self.value.to_string()), ("publication", PUBLICATIONS[self.publication])])
     }
 }
+const _: () = assert!(CATALOG_SIZE - 1 <= u16::MAX as usize);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalog_pools_cover_every_photo_once_without_renumbering_existing_ids() {
+        assert_eq!(SPECIAL_START, 241);
+        assert_eq!(FAILURE_START, 247);
+        assert_eq!(EXPANSION_START, 251);
+        assert_eq!(pool_size(1), 1584);
+        assert_eq!(pool_size(4), 8);
+        assert_eq!(pool_size(0), 12);
+        assert_eq!(encounter_id(1, 0), 1);
+        assert_eq!(encounter_id(3, 239), 240);
+        assert_eq!(encounter_id(3, 240), 251);
+        assert_eq!(encounter_id(4, 0), 241);
+        assert_eq!(encounter_id(6, 1), 246);
+        assert_eq!(encounter_id(0, 0), 247);
+        assert_eq!(encounter_id(0, 3), 250);
+
+        let mut seen = std::collections::BTreeSet::new();
+        for rarity in [0, 1, 4, 5, 6] {
+            for i in 0..pool_size(rarity) {
+                assert!(seen.insert(encounter_id(rarity, i)));
+            }
+        }
+        assert!(seen.into_iter().map(usize::from).eq(1..CATALOG_SIZE));
+    }
     #[test]
     fn waiting_improves_rare_odds_and_caps_at_one_day() {
         let rare_count = |elapsed| (0..10000).filter(|&r| rarity(r, 0, elapsed) >= 3).count();
@@ -326,12 +423,6 @@ mod tests {
         for tier in [0, 6, 7, MAX_TIER] {
             assert_eq!(rarity(0, tier, 86_400), 0);
             assert_eq!(rarity(9999, tier, 86_400), 6);
-        }
-        const {
-            assert!(CATALOG_SIZE >= 200);
-        }
-        const {
-            assert!(CATALOG_SIZE < u16::MAX as usize);
         }
         assert_eq!(HIDES.len(), 40);
         assert_eq!(PUBLICATIONS.len(), 16);

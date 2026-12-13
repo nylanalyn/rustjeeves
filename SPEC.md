@@ -519,10 +519,13 @@ checked, with a representational guard at 10,000 camera cycles. There are no sea
 HEAT, injuries, repairs, consumables, or brass payouts. Event-dependent Exposure achievements
 are optional for global completion and have an upgrade prestige track.
 
-The version-one local catalog has 240 curated subject/activity combinations, six handcrafted
-rare encounters, four photographer failures, and the orientation photo; 40 hiding descriptions
-and 16 fictional publications supply flavor. All encounters are explicitly fictional,
-nonsexual vignettes with compatible tabloid headlines. At 24 hours, outcome probabilities are
+The local catalog has 1,584 curated subject/activity combinations, 24 handcrafted encounters
+(eight each at epic, legendary, and mythical rarity), 12 photographer failures, and the
+orientation photo. The original catalog IDs and theme keys are stable for existing albums
+and overrides; append new content in a separate pack. Back up career state before deploying:
+an older WASM binary cannot read albums after a photo with a new ID has been saved.
+Forty hiding descriptions and 16 fictional publications supply flavor. All encounters are explicitly fictional, nonsexual
+vignettes with compatible tabloid headlines. At 24 hours, outcome probabilities are
 5% failed, 45% common, 30% uncommon, 14% rare, 5% epic, 0.9% legendary, and 0.1% mythical.
 First-camera sales range from $0 for failures to $100,000 for mythical results; equipment scales
 these amounts. The free camera can obtain mythical photographs; all cameras can fail.

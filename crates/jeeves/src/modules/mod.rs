@@ -2885,6 +2885,28 @@ mod tests {
         let raw = base.db.kv_get_blocking("exposure", &key).unwrap().unwrap();
         let mut state: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(state["balance"], 75);
+        // Old album IDs keep their captions alongside IDs from the expanded catalog.
+        state["discoveries"] = serde_json::json!([0, 1, 241, 247, 251, 1595, 1613]);
+        base.db
+            .kv_set_blocking("exposure", &key, &state.to_string())
+            .unwrap();
+        let album = send("!exposure album");
+        for caption in [
+            "A possible George Clooney buying drain unblocker",
+            "Nicolas Cage purchasing a cabbage",
+            "Danny DeVito and Jack Black disputing ownership of a rotisserie chicken",
+            "your own thumb in unprecedented detail",
+            "Nicolas Cage measuring a baguette with a spirit level",
+        ] {
+            assert!(album.contains(caption), "missing {caption:?} in {album:?}");
+        }
+        let album = send("!exposure album 2");
+        for caption in [
+            "Pedro Pascal making prolonged eye contact with a broccoli floret",
+            "the receipt stuck to the front of your lens",
+        ] {
+            assert!(album.contains(caption), "missing {caption:?} in {album:?}");
+        }
         // Recover from a lost award acknowledgement without paying or awarding twice.
         state["pending"] =
             serde_json::json!({"sequence": 1, "photos": 1, "upgrades": 0, "mythicals": 0});

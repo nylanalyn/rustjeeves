@@ -5,6 +5,10 @@ for conventions.
 
 ## Milestones
 
+- [x] **Exposure encounter variety.** Added more fictional subjects and activities, bespoke
+      epic-through-mythical scenes, and missed shots. Original album IDs, theme keys, rarity odds,
+      rewards, and career rules are unchanged.
+
 - [x] **Gacha single-pull affordability reply.** Batch-pull validation now retains the singular
       insufficient-funds response for one egg. The old integration failure was a response-text
       regression (`1 eggs cost` versus `An egg costs`), not unlimited brass or a sandbox error.
