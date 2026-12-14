@@ -910,6 +910,8 @@ pub struct ProfileDataExport {
     pub achievements: AchievementDataExport,
     #[serde(default)]
     pub cosmetics: CosmeticInventory,
+    #[serde(default, skip_serializing_if = "SubwaveProfileData::is_empty")]
+    pub subwave: SubwaveProfileData,
     #[serde(default)]
     pub modules: Vec<ModuleDataExport>,
 }
@@ -1456,6 +1458,8 @@ pub struct YoutubeSearch {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct YoutubeResult {
     pub video_id: String,
+    #[serde(default)]
+    pub is_music: bool,
     pub title: String,
     pub channel: String,
     pub view_count: u64,
@@ -1773,4 +1777,55 @@ pub struct GameHighlightExchange {
     pub channel: String,
     pub highlight: GameHighlight,
     pub sample: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubwaveShare {
+    pub channel: String,
+    pub timestamp: i64,
+    pub original_url: String,
+    pub normalized_url: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubwaveLine {
+    pub key: String,
+    pub default: String,
+    pub vars: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubwaveProfileData {
+    pub shares: Vec<SubwaveShare>,
+    pub reactions: Vec<SubwaveReactionExport>,
+    pub queue: Vec<SubwaveQueueExport>,
+    pub opted_out: bool,
+    pub duel_votes: Vec<(String, i64)>,
+    pub skip_votes: Vec<String>,
+}
+
+impl SubwaveProfileData {
+    pub fn is_empty(&self) -> bool {
+        self.shares.is_empty()
+            && self.reactions.is_empty()
+            && self.queue.is_empty()
+            && !self.opted_out
+            && self.duel_votes.is_empty()
+            && self.skip_votes.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubwaveReactionExport {
+    pub recording_id: i64,
+    pub kind: String,
+    pub channel: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubwaveQueueExport {
+    pub channel: String,
+    pub url: String,
+    pub added_at: i64,
 }

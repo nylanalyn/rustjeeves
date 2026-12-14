@@ -69,6 +69,7 @@ fn spawn_connection(
                 Ok(TransportExit::Disconnected) => {}
                 Err(e) => log.error(category, format!("[{label}] connection ended: {e}")),
             }
+            crate::members::forget_network(&label);
             let _ = events
                 .send(EventEnvelope {
                     server: label.clone(),

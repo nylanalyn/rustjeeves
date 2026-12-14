@@ -35,6 +35,7 @@ mod runtime;
 mod scheduler;
 mod search;
 mod settings;
+mod subwave;
 mod theme;
 mod trivia;
 mod tui;

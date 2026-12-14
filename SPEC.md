@@ -488,6 +488,19 @@ ordinary dispatch; it does not override ambient/channel settings, permissions,
 or local rules. The HTTP router remains available even when the WASM admin module is disabled.
 No live module is paused or resumed automatically by deploying these controls.
 
+### Subwave music archive and link radio
+
+Subwave passively archives supported music links in operator-enabled channels. It stores each
+share with its originating network, channel, stable profile, time, and source classification. The
+music hub defaults to global views over eligible channels. Ordinary channels default to their own
+history. Provider requests use fixed HTTPS endpoints and passive enrichment runs on a bounded
+background worker. The SQLite actor owns archive, queue, and playback state, and profile lifecycle
+tools cover personal records independently of the WASM module. Radio publishes links using the
+durable scheduler. Radio selections never generate archive submissions.
+
+See [SUBWAVE_PLAN.md](SUBWAVE_PLAN.md) for configuration, operator controls, verification, and
+outstanding provider and programming work.
+
 ### Exposure and Fishing
 
 When both WASM modules are installed and enabled, Fishing and Exposure run together on the

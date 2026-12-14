@@ -130,6 +130,10 @@ pub fn search(query: &str, configured_key: Option<&str>) -> YoutubeResponse {
     lookup(&[id.to_string()], Some(&key))
 }
 
+pub(crate) fn configured(configured: Option<&str>) -> bool {
+    api_key(configured).is_some()
+}
+
 fn api_key(configured: Option<&str>) -> Option<String> {
     configured
         .filter(|key| !key.trim().is_empty())
@@ -143,6 +147,7 @@ fn get_json(url: &str) -> Result<Value, &'static str> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(8)))
+            .max_redirects(0)
             .build(),
     );
     let mut response = match agent.get(url).call() {
@@ -188,6 +193,15 @@ fn parse_videos(value: &Value) -> Vec<YoutubeResult> {
                 .and_then(|value| value.parse().ok());
             Some(YoutubeResult {
                 video_id: id.into(),
+                is_music: item.pointer("/snippet/categoryId").and_then(Value::as_str) == Some("10")
+                    && item
+                        .pointer("/snippet/liveBroadcastContent")
+                        .and_then(Value::as_str)
+                        != Some("upcoming")
+                    && item
+                        .pointer("/snippet/liveBroadcastContent")
+                        .and_then(Value::as_str)
+                        != Some("live"),
                 title,
                 channel,
                 view_count,
@@ -298,6 +312,25 @@ mod tests {
         assert_eq!(parsed[0].title, "Rick & Roll");
         assert_eq!(parsed[0].duration_seconds, 213);
         assert_eq!(parsed[0].view_count, 1_600_000_000);
+    }
+
+    #[test]
+    fn classifies_only_music_outside_active_broadcasts() {
+        let item = |category: &str, broadcast: &str| {
+            serde_json::json!({
+                "id": "dQw4w9WgXcQ",
+                "snippet": {"title":"Video", "channelTitle":"Channel", "publishedAt":"2026-01-01",
+                            "categoryId":category, "liveBroadcastContent":broadcast},
+                "contentDetails":{"duration":"PT3M"}
+            })
+        };
+        let items =
+            serde_json::json!({"items":[item("10","none"),item("10","live"),item("20","none")]});
+        let music = parse_videos(&items)
+            .into_iter()
+            .map(|item| item.is_music)
+            .collect::<Vec<_>>();
+        assert_eq!(music, [true, false, false]);
     }
 
     #[test]

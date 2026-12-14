@@ -1199,6 +1199,20 @@ fn load_one(path: &Path, name: &str, base: &ModuleBase) -> Result<extism::Plugin
             host_fns::irc_casefold,
         )
         .with_function(
+            "subwave_admin",
+            [PTR],
+            [PTR],
+            ud.clone(),
+            host_fns::subwave_admin,
+        )
+        .with_function(
+            "subwave_event",
+            [PTR],
+            [PTR],
+            ud.clone(),
+            host_fns::subwave_event,
+        )
+        .with_function(
             "youtube_lookup",
             [PTR],
             [PTR],
@@ -5268,6 +5282,97 @@ mod tests {
             .contains("Only whoever started the round"));
         send(&tester, "!trivia stop", true);
         assert!(heard().join("\n").contains("🏁 Round stopped."));
+        let _ = worker.tx.try_send(WorkerMsg::Shutdown);
+    }
+
+    #[test]
+    fn subwave_wasm_archives_only_opted_in_channel_messages_and_resolves_shortcuts() {
+        let path = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../modules/subwave.wasm"
+        ));
+        if !path.exists() {
+            eprintln!("skipping: modules/subwave.wasm not built");
+            return;
+        }
+        let (mut base, mut actions) = lifecycle_test_base();
+        base.capabilities_path = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../module-capabilities.toml"
+        ));
+        base.db
+            .profile_ensure_blocking("net", "tester", 100)
+            .unwrap();
+        let profile = base
+            .db
+            .profile_get_blocking("net", "tester")
+            .unwrap()
+            .unwrap();
+        let worker = spawn_worker(path, "subwave".into(), base.clone()).unwrap();
+        let workers = std::slice::from_ref(&worker);
+        publish_commands(&base, workers);
+        publish_settings(&base, workers);
+        let send = |target: &str, text: &str, private: bool| {
+            let mut env = envelope("net", text, private);
+            let Event::Message(message) = &mut env.event else {
+                unreachable!()
+            };
+            message.user_id = profile.id.clone();
+            message.target = target.into();
+            dispatch(workers, &base, &env);
+        };
+        base.settings.lock().unwrap().set_override(
+            "subwave",
+            "enabled",
+            jeeves_abi::SettingScope::Channel,
+            "net",
+            "#chan",
+            Some("true".into()),
+        );
+        let url = "https://example-artist.bandcamp.com/track/song";
+        send("#other", url, false);
+        send("Jeeves", url, true);
+        send("#chan", url, false);
+        send("#music", "!toptracks", false);
+        let start = std::time::Instant::now();
+        let output = loop {
+            if let Ok(TransportAction::Privmsg { target, text }) = actions.try_recv() {
+                assert_eq!(target, "#music");
+                break text;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "no Subwave response"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(
+            output.contains("shares 1 · contributors 1") && output.contains(url),
+            "{output}"
+        );
+        let shares = base
+            .db
+            .subwave_export_blocking("net", &profile.id)
+            .unwrap()
+            .shares;
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0].channel, "#chan");
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        worker
+            .tx
+            .send(WorkerMsg::AdminCommand {
+                request: ModuleAdminCommandRequest {
+                    server: "net".into(),
+                    args: "#music music global".into(),
+                },
+                reply,
+            })
+            .unwrap();
+        let response = rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+        assert!(
+            response.messages[0].contains("shares 1 · recordings 1"),
+            "{response:?}"
+        );
         let _ = worker.tx.try_send(WorkerMsg::Shutdown);
     }
 

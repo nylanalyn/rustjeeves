@@ -5,6 +5,10 @@ for conventions.
 
 ## Milestones
 
+- [x] **Subwave archive and link radio.** Opt-in music capture, scoped archive queries, jukebox,
+      weighted radio, and community reports. See [SUBWAVE_PLAN.md](SUBWAVE_PLAN.md) for review,
+      verification, and staged follow-up work. Vesper deployment is pending review.
+
 - [x] **Exposure encounter variety.** Added more fictional subjects and activities, bespoke
       epic-through-mythical scenes, and missed shots. Original album IDs, theme keys, rarity odds,
       rewards, and career rules are unchanged.

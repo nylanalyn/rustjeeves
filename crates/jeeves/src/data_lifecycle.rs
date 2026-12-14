@@ -44,6 +44,7 @@ pub async fn export_profile(
 
     let achievements = db.achievements_export(&profile.server, &profile.id).await?;
     let cosmetics = db.cosmetic_list(&profile.server, &profile.id).await?;
+    let subwave = db.subwave_export(&profile.server, &profile.id).await?;
     let export = assemble_export(
         profile,
         aliases,
@@ -51,6 +52,7 @@ pub async fn export_profile(
         scheduled_jobs,
         achievements,
         cosmetics,
+        subwave,
     )?;
 
     write_private_json(output_dir, &export)
@@ -76,6 +78,7 @@ pub fn collect_profile_blocking(
     scheduled_jobs.sort_by_key(|job| (job.due_at, job.module.clone(), job.id.clone()));
     let achievements = db.achievements_export_blocking(&profile.server, &profile.id)?;
     let cosmetics = db.cosmetic_list_blocking(&profile.server, &profile.id)?;
+    let subwave = db.subwave_export_blocking(&profile.server, &profile.id)?;
     assemble_export(
         profile,
         aliases,
@@ -83,6 +86,7 @@ pub fn collect_profile_blocking(
         scheduled_jobs,
         achievements,
         cosmetics,
+        subwave,
     )
 }
 
@@ -93,6 +97,7 @@ fn assemble_export(
     scheduled_jobs: Vec<jeeves_abi::ScheduledJob>,
     achievements: jeeves_abi::AchievementDataExport,
     cosmetics: jeeves_abi::CosmeticInventory,
+    subwave: jeeves_abi::SubwaveProfileData,
 ) -> Result<ProfileDataExport> {
     let exported_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -111,6 +116,7 @@ fn assemble_export(
         scheduled_jobs,
         achievements,
         cosmetics,
+        subwave,
         modules: Vec::new(),
     })
 }

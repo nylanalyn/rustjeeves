@@ -1211,3 +1211,22 @@ mod tests {
         assert_eq!(module_label("ai"), "AI");
     }
 }
+
+host_fn!(pub subwave_event(ud: HostCtx; input: String) -> String {
+    let ctx = ud.get()?;
+    let ctx = ctx.lock().unwrap();
+    ctx.require("subwave")?;
+    anyhow::ensure!(ctx.module == "subwave", "Subwave access is module-specific");
+    let envelope = serde_json::from_str(&input)?;
+    let lines = crate::subwave::handle(&ctx, envelope, now_secs())?;
+    Ok(serde_json::to_string(&lines)?)
+});
+
+host_fn!(pub subwave_admin(ud: HostCtx; input: String) -> String {
+    let ctx = ud.get()?;
+    let ctx = ctx.lock().unwrap();
+    ctx.require("subwave")?;
+    anyhow::ensure!(ctx.module == "subwave", "Subwave access is module-specific");
+    let lines = crate::subwave::admin(&ctx, serde_json::from_str(&input)?, now_secs())?;
+    Ok(serde_json::to_string(&lines)?)
+});

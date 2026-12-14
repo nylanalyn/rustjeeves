@@ -206,3 +206,6 @@ capabilities = [
 
 [exposure]
 capabilities = ["game_highlight", "send_message", "theme", "kv_get", "kv_set", "kv_list", "now", "setting_get", "random_bytes", "award_stats"]
+
+[subwave]
+capabilities = ["subwave", "send_message", "theme"]

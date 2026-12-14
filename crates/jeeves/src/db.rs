@@ -23,6 +23,15 @@ use tokio::sync::{mpsc, oneshot};
 
 /// Requests the DB actor understands. Each carries a oneshot sender for its reply.
 enum DbRequest {
+    Subwave(
+        crate::subwave::Request,
+        oneshot::Sender<Result<crate::subwave::Response>>,
+    ),
+    SubwaveExport {
+        server: String,
+        profile_id: String,
+        reply: oneshot::Sender<Result<jeeves_abi::SubwaveProfileData>>,
+    },
     ConfigGet {
         key: String,
         reply: oneshot::Sender<Result<Option<String>>>,
@@ -328,6 +337,38 @@ pub struct DbHandle {
 }
 
 impl DbHandle {
+    pub(crate) fn subwave_blocking(
+        &self,
+        request: crate::subwave::Request,
+    ) -> Result<crate::subwave::Response> {
+        self.call_blocking(|reply| DbRequest::Subwave(request, reply))
+    }
+
+    pub(crate) async fn subwave_export(
+        &self,
+        server: &str,
+        profile_id: &str,
+    ) -> Result<jeeves_abi::SubwaveProfileData> {
+        self.call(|reply| DbRequest::SubwaveExport {
+            server: server.into(),
+            profile_id: profile_id.into(),
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) fn subwave_export_blocking(
+        &self,
+        server: &str,
+        profile_id: &str,
+    ) -> Result<jeeves_abi::SubwaveProfileData> {
+        self.call_blocking(|reply| DbRequest::SubwaveExport {
+            server: server.into(),
+            profile_id: profile_id.into(),
+            reply,
+        })
+    }
+
     /// Open (creating + migrating) the database at `path` and spawn its actor thread.
     pub fn open(path: &str) -> Result<DbHandle> {
         let conn = Connection::open(path)?;
@@ -1161,6 +1202,16 @@ impl DbHandle {
 
 fn handle(conn: &mut Connection, casemappings: &CaseMappingRegistry, req: DbRequest) {
     match req {
+        DbRequest::Subwave(request, reply) => {
+            let _ = reply.send(crate::subwave::apply(conn, request));
+        }
+        DbRequest::SubwaveExport {
+            server,
+            profile_id,
+            reply,
+        } => {
+            let _ = reply.send(crate::subwave::store::export(conn, &server, &profile_id));
+        }
         DbRequest::ConfigGet { key, reply } => {
             let _ = reply.send(config_get(conn, &key));
         }
@@ -2726,6 +2777,7 @@ fn migrate(conn: &Connection) -> Result<()> {
             SELECT server, nick, id, last_seen FROM profiles WHERE id IS NOT NULL;
         "#,
     )?;
+    crate::subwave::store::migrate(conn)?;
     purge_retired_modules(conn)?;
     Ok(())
 }
@@ -4480,6 +4532,7 @@ fn deletion_finish(
         "DELETE FROM profiles WHERE server=?1 AND id=?2",
         (server, profile_id),
     )?;
+    crate::subwave::store::erase(&transaction, server, profile_id)?;
     delete_achievement_rows(&transaction, server, profile_id)?;
     crate::cosmetics::delete_profile(&transaction, server, profile_id)?;
     transaction.execute(

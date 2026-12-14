@@ -234,7 +234,11 @@ fn handle(mut req: Request, token: &str, state: &AdminState, log: &LogBus) {
                 jeeves_abi::Level::Info,
                 jeeves_abi::Category::Command,
                 "adminapi",
-                format!("discord: {command} {args}"),
+                if command.eq_ignore_ascii_case("subwave") {
+                    "discord: subwave".into()
+                } else {
+                    format!("discord: {command} {args}")
+                },
             );
             let messages = dispatch(state, &command, &args);
             let body = serde_json::json!({ "messages": messages });
@@ -257,6 +261,7 @@ pub fn dispatch(state: &AdminState, command: &str, args: &str) -> Vec<String> {
             "ignore <server> <nick>, unignore <server> <nick>".into(),
             "wordle <server> <nick> new | wordle <server> <nick> chances <1-10>".into(),
             "module <name> status | enable | disable (all networks)".into(),
+            "subwave <server> <#channel> music | radio | providers [args]".into(),
             "(<server> may be omitted when only one network is connected)".into(),
         ],
         "status" => {
@@ -288,7 +293,10 @@ pub fn dispatch(state: &AdminState, command: &str, args: &str) -> Vec<String> {
         "say" => cmd_say(state, args),
         "join" => cmd_chan(state, args, true),
         "part" => cmd_chan(state, args, false),
-        "wordle" => cmd_wordle(state, args),
+        "wordle" => cmd_module_command(state, "wordle", args, 2,
+            "usage: wordle <server> <nick> new | wordle <server> <nick> chances <1-10>"),
+        "subwave" => cmd_module_command(state, "subwave", args, 1,
+            "usage: subwave <server> <#channel> music | radio | providers [args]"),
         "module" => cmd_module(state, args),
         other => vec![format!("unknown command '{other}'. try 'help'.")],
     }
@@ -356,7 +364,13 @@ fn cmd_module(state: &AdminState, args: &str) -> Vec<String> {
     }
 }
 
-fn cmd_wordle(state: &AdminState, args: &str) -> Vec<String> {
+fn cmd_module_command(
+    state: &AdminState,
+    module: &str,
+    args: &str,
+    min_args: usize,
+    usage: &str,
+) -> Vec<String> {
     let networks = network_list(state);
     let Some((server, args)) = resolve_server(&networks, args) else {
         return vec![format!(
@@ -364,17 +378,15 @@ fn cmd_wordle(state: &AdminState, args: &str) -> Vec<String> {
             join_or_none(&networks)
         )];
     };
-    if args.split_whitespace().count() < 2 {
-        return vec![
-            "usage: wordle <server> <nick> new | wordle <server> <nick> chances <1-10>".into(),
-        ];
+    if args.split_whitespace().count() < min_args {
+        return vec![usage.into()];
     }
     let Some(module_admin) = &state.module_admin else {
         return vec!["module admin bridge is unavailable".into()];
     };
-    match module_admin.command_blocking("wordle", ModuleAdminCommandRequest { server, args }) {
+    match module_admin.command_blocking(module, ModuleAdminCommandRequest { server, args }) {
         Ok(response) => response.messages,
-        Err(error) => vec![format!("wordle admin command failed: {error}")],
+        Err(error) => vec![format!("{module} admin command failed: {error}")],
     }
 }
 
